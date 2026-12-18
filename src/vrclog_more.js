@@ -6567,18 +6567,18 @@ Object.assign(UPD_I18N.zh, { vw_delete: "删除", vk_win: "Windows", vk_winPh: "
   vr_palm: "显示按钮的手势", vr_palmHint: "开启“仅在看时显示”时 · 抬手：抬起手腕看 · 手掌：把那只手的掌心转向脸", vr_show_look: "抬手", vr_show_palm: "手掌", vw_palm: "手掌" });
 tx({
   vr_summon: ["เรียกมาตรงหน้าด้วยไกสองข้าง", "Summon with both triggers", "両トリガーで呼び出す"],
-  vr_summonHint: ["ดึงไกทั้งสองข้างพร้อมกันเร็วๆ 3 ครั้ง เมนูจะมาอยู่กลางสายตา · กำกริปตรงเมนูเพื่อจับย้ายไปวางที่อื่น · ทำซ้ำตอนเมนูอยู่ตรงหน้าเพื่อส่งกลับไปที่ข้อมือ",
-    "Pull both triggers together 3 times quickly and the menu comes to the middle of your view · Squeeze the grip at the menu to grab it and put it somewhere else · Do it again while it's in front of you to send it back to your wrist",
-    "両方のトリガーを素早く3回同時に引くと、メニューが視界の真ん中に来ます · メニューのところでグリップを握ると掴んで好きな場所に置けます · 目の前にあるときにもう一度行うと手首に戻ります"],
+  vr_summonHint: ["ดึงไกทั้งสองข้างพร้อมกันเร็วๆ 3 ครั้ง เมนูจะมาอยู่กลางสายตา · กำกริปตรงเมนูเพื่อจับย้ายไปวางที่อื่น · ทำซ้ำตอนเมนูอยู่ตรงหน้าเพื่อเก็บ · เปิดอยู่จะไม่มีเมนูขึ้นที่ข้อมือ",
+    "Pull both triggers together 3 times quickly and the menu comes to the middle of your view · Squeeze the grip at the menu to grab it and put it somewhere else · Do it again while it's in front of you to put it away · While this is on, nothing shows on your wrist",
+    "両方のトリガーを素早く3回同時に引くと、メニューが視界の真ん中に来ます · メニューのところでグリップを握ると掴んで好きな場所に置けます · 目の前にあるときにもう一度行うとしまえます · オンの間は手首に何も表示されません"],
 });
 Object.assign(UPD_I18N.ko, { vr_summon: "양쪽 트리거로 불러오기",
-  vr_summonHint: "양쪽 트리거를 동시에 빠르게 3번 당기면 메뉴가 시야 한가운데로 옵니다 · 메뉴에서 그립을 쥐면 잡아서 다른 곳에 놓을 수 있습니다 · 눈앞에 있을 때 한 번 더 하면 손목으로 돌아갑니다" });
+  vr_summonHint: "양쪽 트리거를 동시에 빠르게 3번 당기면 메뉴가 시야 한가운데로 옵니다 · 메뉴에서 그립을 쥐면 잡아서 다른 곳에 놓을 수 있습니다 · 눈앞에 있을 때 한 번 더 하면 치워집니다 · 켜져 있는 동안 손목에는 아무것도 표시되지 않습니다" });
 Object.assign(UPD_I18N.ru, { vr_summon: "Вызов двумя курками",
-  vr_summonHint: "Быстро нажмите оба курка одновременно 3 раза — меню появится в центре взгляда · Сожмите грип у меню, чтобы взять его и поставить в другое место · Повторите, пока меню перед вами, чтобы вернуть его на запястье" });
+  vr_summonHint: "Быстро нажмите оба курка одновременно 3 раза — меню появится в центре взгляда · Сожмите грип у меню, чтобы взять его и поставить в другое место · Повторите, пока меню перед вами, чтобы убрать его · Пока это включено, на запястье ничего не показывается" });
 Object.assign(UPD_I18N.vi, { vr_summon: "Gọi bằng hai cò",
-  vr_summonHint: "Bóp cả hai cò cùng lúc 3 lần thật nhanh, menu sẽ đến giữa tầm nhìn · Nắm grip ngay tại menu để cầm và đặt sang chỗ khác · Làm lại khi menu đang ở trước mặt để đưa về cổ tay" });
+  vr_summonHint: "Bóp cả hai cò cùng lúc 3 lần thật nhanh, menu sẽ đến giữa tầm nhìn · Nắm grip ngay tại menu để cầm và đặt sang chỗ khác · Làm lại khi menu đang ở trước mặt để cất đi · Khi bật, cổ tay sẽ không hiện gì" });
 Object.assign(UPD_I18N.zh, { vr_summon: "双扳机召唤",
-  vr_summonHint: "快速同时扣下两个扳机 3 次，菜单会来到视野正中 · 在菜单处握住握把即可抓起并放到别处 · 菜单在面前时再做一次，可放回手腕" });
+  vr_summonHint: "快速同时扣下两个扳机 3 次，菜单会来到视野正中 · 在菜单处握住握把即可抓起并放到别处 · 菜单在面前时再做一次即可收起 · 开启时手腕上不显示任何内容" });
 
 tx({
   kbs_suggest: ["เดาคำ", "Word suggestions", "入力候補"],

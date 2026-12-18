@@ -276,9 +276,13 @@ class VrOverlay:
             self._summon_req = False
             self._summon(openvr, system, poses, (dev, other))
         # With "only when called" on, fade in while you raise your arm to look at your wrist, or while its palm faces you.
-        # Summoned, it stays until it's sent back
+        # Summoned, it stays until it's sent back. With summoning on, the wrist shows nothing: the menu only comes when called
         showing = self._alpha > 0.5
-        if self._mode != "wrist" or not c["gaze"]:
+        if self._mode != "wrist":
+            target = 1.0
+        elif c.get("summon"):
+            target = 0.0
+        elif not c["gaze"]:
             target = 1.0
         elif c.get("palm"):
             target = 1.0 if self._palm_up(openvr, poses, dev, right, showing) else 0.0
