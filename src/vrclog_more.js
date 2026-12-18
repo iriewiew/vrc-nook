@@ -6713,7 +6713,11 @@ const btLegend = list => `<div class="bt-legend">${list.map(d => `<button class=
 function btToggle(serial) { BT.hide.has(serial) ? BT.hide.delete(serial) : BT.hide.add(serial); renderBattery(); }
 const btWarn = n => n ? `<span class="bt-warn">${icon("triangle-alert")}${n}</span>` : "—";
 const btRate = s => s.rate != null ? `${s.rate}%/${t("bt_hr")}` : "—";
-const btFull = s => s.fullH != null ? "~" + btH(s.fullH) : "—";
+// Per full charge: measured from real runs (full -> empty) when there are some, else "~" an estimate from % per hour
+const btFull = s => s.fullH == null ? "—" : s.fullN
+  ? `<span title="${escA(t("bt_fullMeasured", s.fullN) + (s.tailH >= 0.25 ? "\n" + t("bt_fullTail", btH(s.tailH)) : ""))}">${btH(s.fullH)}${
+    s.tailH >= 0.25 ? ` <span class="bt-tail">+${btH(s.tailH)}</span>` : ""}</span>`
+  : `<span title="${escA(t("bt_fullEst"))}">~${btH(s.fullH)}</span>`;
 
 // ----- One day: % over the day for every device (charging = a faint band under the line) and its numbers -----
 const BT_CH = { W: 760, H: 230, L: 34, R: 10, T: 10, B: 24 };
@@ -6744,11 +6748,11 @@ function btDayHtml(r) {
       <line id="btCross" class="bt-cross" y1="${T}" y2="${H - B}" x1="-10" x2="-10"/></svg><div class="bt-tip" id="btTip"></div></div>
       <div class="hint-inline bt-note">${t("bt_bandHint")}</div></div>
     <div class="card bt-card bt-scroll"><table class="bt-table"><thead><tr><th>${t("bt_device")}</th><th>${t("bt_use")}</th><th>${t("bt_drain")}</th>
-      <th>${t("bt_rate")}</th><th>${t("bt_full")}</th><th>${t("bt_charges")}</th><th>${t("bt_low")}</th><th>${t("bt_empty")}</th></tr></thead>
-      <tbody>${list.map(d => { const s = d.stats; return `<tr><td>${btDev(d)}</td><td>${btH(s.useH)}</td><td>${s.drain ? s.drain + "%" : "—"}</td>
+      <th>${t("bt_rate")}</th><th>${t("bt_full")}</th><th>${t("bt_charges")}</th><th>${t("bt_low")}</th><th title="${escA(t("bt_lowTHint"))}">${t("bt_lowT")}</th><th>${t("bt_empty")}</th></tr></thead>
+      <tbody>${list.map(d => { const s = d.stats; return `<tr><td>${btDev(d)}</td><td>${s.useH ? btH(s.useH) : "—"}</td><td>${s.drain ? s.drain + "%" : "—"}</td>
         <td>${btRate(s)}</td><td>${btFull(s)}</td>
         <td>${s.charges.length ? s.charges.map(c => `<span class="bt-charge" title="${btHm(c.t)}">${icon("zap")}${c.from}→${c.to}%</span>`).join(" ") : "—"}</td>
-        <td>${s.min != null ? s.min + "%" : "—"}</td><td>${btWarn(s.empties)}</td></tr>`; }).join("")}</tbody></table>
+        <td>${s.min != null ? s.min + "%" : "—"}</td><td>${s.lowH ? "+" + btH(s.lowH) : "—"}</td><td>${btWarn(s.empties)}</td></tr>`; }).join("")}</tbody></table>
       <div class="hint-inline bt-note">${t("bt_rateHint")}</div></div>`;
 }
 function btChartWire(r) {  // Crosshair + tooltip: every shown device's level at that moment
@@ -6774,7 +6778,7 @@ function btChartWire(r) {  // Crosshair + tooltip: every shown device's level at
   };
 }
 
-// ----- Summary over the range: totals, wear (drain rate week by week) and things worth a look -----
+// ----- Summary over the range: totals, wear (how long a full charge lasts, week by week) and things worth a look -----
 function btSumHtml(r) {
   const list = btSort(r.cur || []);
   if (!list.length) return btNone();
@@ -6786,13 +6790,13 @@ function btSumHtml(r) {
         <td>${btRate(s)}</td><td>${btFull(s)}</td><td>${s.chargesPerDay}</td><td>${btWarn(s.empties)}</td><td>${btSpark(d)}</td></tr>`; }).join("")}</tbody></table>
       <div class="hint-inline bt-note">${t("bt_wearHint")}</div></div>`;
 }
-function btSpark(d) {  // Drain rate per week: a line that climbs means the battery holds less
+function btSpark(d) {  // Hours per full charge, week by week: a line that falls means the battery holds less
   const w = d.weeks.filter(x => x[1] != null);
   if (w.length < 2) return `<span class="hint-inline">${t("bt_needWeeks")}</span>`;
   const max = Math.max(...w.map(x => x[1])) * 1.1, X = i => 4 + i * 72 / (w.length - 1), Y = v => 22 - v / max * 18;
   const ch = Math.round((w[w.length - 1][1] / w[0][1] - 1) * 100);
   return `<span class="bt-spark"><svg viewBox="0 0 80 26" width="80" height="26"><path d="${w.map((p, i) => `${i ? "L" : "M"}${X(i)},${Y(p[1])}`).join("")}"
-    stroke="${btColor(d.serial)}" class="bt-line"/></svg><span>${ch > 0 ? "+" : ""}${ch}%</span></span>`;
+    stroke="${btColor(d.serial)}" class="bt-line"/></svg><span title="${escA(t(w[0][2] ? "bt_wearMeasured" : "bt_fullEst"))}">${ch > 0 ? "+" : ""}${ch}%</span></span>`;
 }
 function btNotes(list) {
   const out = [];
@@ -6807,7 +6811,8 @@ function btNotes(list) {
   for (const d of list) {
     if (d.stats.empties) out.push(t("bt_nEmpty", esc(btName(d)), d.stats.empties));
     const w = d.weeks.filter(x => x[1] != null);
-    if (w.length >= 3 && w[w.length - 1][1] > w[0][1] * 1.2) out.push(t("bt_nWear", esc(btName(d)), Math.round((w[w.length - 1][1] / w[0][1] - 1) * 100)));
+    // Wear only from real runs (w[0][2]): weekly estimates from a few hours of use swing too much to call it
+    if (w.length >= 3 && w[0][2] && w[w.length - 1][1] < w[0][1] * 0.8) out.push(t("bt_nWear", esc(btName(d)), Math.round((1 - w[w.length - 1][1] / w[0][1]) * 100)));
   }
   return out;
 }
@@ -6825,7 +6830,7 @@ function btCmpHtml(r) {
     html += `<div class="sec-head">${t("bt_k_" + kind)}</div><div class="card bt-card bt-bars">${g.map(d => {
       const s = d.stats, p = prev[d.serial]?.rate, ch = p ? Math.round((s.rate / p - 1) * 100) : null;
       return `<div class="bt-bar"><div class="bt-bar-name">${btDev(d)}</div>
-        <div class="bt-bar-val"><b>${s.rate}%/${t("bt_hr")}</b><span class="hint-inline">~${btH(s.fullH)}</span>
+        <div class="bt-bar-val"><b>${s.rate}%/${t("bt_hr")}</b><span class="hint-inline">${btFull(s)}</span>
         ${ch == null ? `<span class="hint-inline">${t("bt_noPrev")}</span>` : `<span class="bt-ch">${ch ? icon(ch > 0 ? "arrow-up" : "arrow-down") : ""}${Math.abs(ch)}%</span>`}</div>
         <div class="bt-bar-track" title="${escA(t("bt_prevTip", p ?? "—"))}"><div class="bt-bar-fill" style="width:${s.rate / max * 100}%;background:${btColor(d.serial)}"></div>
         ${p ? `<div class="bt-bar-prev" style="left:${p / max * 100}%"></div>` : ""}</div></div>`;
@@ -6876,6 +6881,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 .bt-bar-track { position: relative; height: 14px; background: var(--track); border-radius: 4px; }
 .bt-bar-fill { position: absolute; inset: 0 auto 0 0; border-radius: 0 4px 4px 0; }
 .bt-bar-prev { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); border-radius: 1px; box-shadow: 0 0 0 2px var(--card); }
+.bt-tail { color: var(--text3); }
 .bt-bar-val { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 </style>`);
 tx({ nav_battery: ["แบตเตอรี่", "Battery", "バッテリー"],
@@ -6898,12 +6904,9 @@ tx({ nav_battery: ["แบตเตอรี่", "Battery", "バッテリー"],
   bt_charges: ["ชาร์จ", "Charges", "充電"], bt_low: ["ต่ำสุด", "Lowest", "最低"], bt_empty: ["แบตหมด", "Ran out", "電池切れ"],
   bt_daysUsed: ["วันที่ใช้", "Days used", "使用日数"], bt_perDay: ["ชาร์จ/วัน", "Charges/day", "充電/日"], bt_wear: ["สุขภาพแบต (รายสัปดาห์)", "Wear (weekly)", "劣化（週ごと）"],
   bt_bandHint: ["แถบจางใต้เส้น = กำลังชาร์จ · เส้นขาด = ไม่ได้เชื่อมต่อหรือไม่ได้เปิดแอพ · กดชื่ออุปกรณ์เพื่อซ่อน/แสดง", "Faint band under a line = charging · a break in a line = not connected or the app wasn't running · click a device to hide or show it", "線の下の薄い帯 = 充電中 · 線の切れ目 = 未接続またはアプリ未起動 · デバイス名をクリックで表示/非表示"],
-  bt_rateHint: ["กินแบต = % ที่ลดลงต่อชั่วโมงตอนใช้งาน (ไม่นับตอนชาร์จ) · ต่อการชาร์จเต็ม = ใช้ได้ประมาณกี่ชั่วโมงจาก 100% · ต้องใช้งานอย่างน้อย 15 นาทีถึงจะคำนวณ", "Drain = % used per hour in use (charging not counted) · Per full charge = about how long 100% lasts · needs at least 15 minutes of use", "消費 = 使用中 1 時間あたりの減少率（充電中は除く） · 満充電あたり = 100% で使える目安 · 15 分以上の使用が必要"],
-  bt_wearHint: ["กราฟกินแบตแต่ละสัปดาห์ ถ้าค่อย ๆ สูงขึ้น แปลว่าแบตเก็บไฟได้น้อยลง (เริ่มเสื่อม)", "Drain rate week by week: a line that keeps climbing means the battery holds less (it's wearing out)", "週ごとの消費率：上がり続けるならバッテリーが劣化しています"],
   bt_needWeeks: ["ต้องมีข้อมูล 2 สัปดาห์ขึ้นไป", "Needs 2+ weeks", "2 週間以上必要"],
   bt_nHungry: [(n, p, k) => `${n} กินแบตเร็วกว่า ${k} ตัวอื่น ${p}%`, (n, p, k) => `${n} drains ${p}% faster than your other ${k.toLowerCase()}`, (n, p, k) => `${n} は他の${k}より ${p}% 早く減ります`],
   bt_nEmpty: [(n, c) => `${n} แบตหมดกลางคัน ${c} ครั้ง`, (n, c) => `${n} ran out of battery ${c}×`, (n, c) => `${n} が ${c} 回電池切れになりました`],
-  bt_nWear: [(n, p) => `${n} กินแบตเร็วขึ้น ${p}% เทียบกับสัปดาห์แรก (แบตอาจเริ่มเสื่อม)`, (n, p) => `${n} drains ${p}% faster than in the first week (the battery may be wearing out)`, (n, p) => `${n} は最初の週より ${p}% 早く減ります（劣化の可能性）`],
   bt_prevTip: [p => `ช่วงก่อนหน้า: ${p}%/ชม.`, p => `Period before: ${p}%/h`, p => `前の期間: ${p}%/時間`],
   bt_noPrev: ["ไม่มีข้อมูลช่วงก่อน", "no earlier data", "前の期間なし"],
   bt_cmpHint: ["แท่ง = กินแบตเฉลี่ยในช่วงนี้ (ยิ่งยาวยิ่งหมดเร็ว) · ขีดตั้ง = ช่วงก่อนหน้าที่ยาวเท่ากัน · ลูกศรขึ้น = หมดเร็วขึ้น", "Bar = average drain in this period (longer runs out sooner) · tick = the same number of days before · arrow up = draining faster", "棒 = この期間の平均消費（長いほど早く減る） · 縦線 = 同じ日数の前の期間 · 上矢印 = 消費が増加"] });
@@ -6916,10 +6919,9 @@ Object.assign(UPD_I18N.ko, { nav_battery: "배터리", bt_day: "일별", bt_sum:
   bt_device: "기기", bt_use: "사용 시간", bt_drain: "사용량", bt_rate: "소모", bt_full: "완충당", bt_charges: "충전", bt_low: "최저", bt_empty: "방전",
   bt_daysUsed: "사용 일수", bt_perDay: "충전/일", bt_wear: "수명 (주별)",
   bt_bandHint: "선 아래 옅은 띠 = 충전 중 · 끊긴 선 = 연결 안 됨 또는 앱 미실행 · 기기 이름을 눌러 숨기기/보이기",
-  bt_rateHint: "소모 = 사용 중 시간당 줄어든 % (충전 제외) · 완충당 = 100%로 쓸 수 있는 대략적인 시간 · 15분 이상 사용해야 계산됩니다",
-  bt_wearHint: "주별 소모율: 계속 오르면 배터리가 덜 버팁니다 (노화)", bt_needWeeks: "2주 이상 필요",
+  bt_needWeeks: "2주 이상 필요",
   bt_nHungry: (n, p, k) => `${n}: 다른 ${k}보다 ${p}% 빨리 닳습니다`, bt_nEmpty: (n, c) => `${n}: 배터리가 ${c}번 방전되었습니다`,
-  bt_nWear: (n, p) => `${n}: 첫 주보다 ${p}% 빨리 닳습니다 (배터리 노화 가능성)`, bt_prevTip: p => `이전 기간: ${p}%/시간`, bt_noPrev: "이전 데이터 없음",
+  bt_prevTip: p => `이전 기간: ${p}%/시간`, bt_noPrev: "이전 데이터 없음",
   bt_cmpHint: "막대 = 이 기간 평균 소모 (길수록 빨리 닳음) · 세로선 = 같은 일수의 이전 기간 · 위쪽 화살표 = 더 빨리 닳음" });
 Object.assign(UPD_I18N.ru, { nav_battery: "Батарея", bt_day: "День", bt_sum: "Итоги", bt_cmp: "Сравнение", bt_prevDay: "Предыдущий день", bt_nextDay: "Следующий день", bt_lastN: n => `${n} дн.`,
   bt_rec: "Запись", bt_recHint: "Записывает заряд подключённых устройств (SteamVR и Intiface, если включён) каждую минуту, независимо от чатбокса",
@@ -6930,10 +6932,9 @@ Object.assign(UPD_I18N.ru, { nav_battery: "Батарея", bt_day: "День", 
   bt_device: "Устройство", bt_use: "В работе", bt_drain: "Расход", bt_rate: "Разряд", bt_full: "На полный заряд", bt_charges: "Зарядки", bt_low: "Минимум", bt_empty: "Разрядился",
   bt_daysUsed: "Дней", bt_perDay: "Зарядок/день", bt_wear: "Износ (по неделям)",
   bt_bandHint: "Бледная полоса под линией = зарядка · разрыв линии = не подключено или приложение не работало · нажмите на устройство, чтобы скрыть/показать",
-  bt_rateHint: "Разряд = % в час во время работы (без зарядки) · На полный заряд = сколько примерно хватает 100% · нужно не меньше 15 минут работы",
-  bt_wearHint: "Скорость разряда по неделям: если линия растёт, батарея держит меньше (изнашивается)", bt_needWeeks: "Нужно 2+ недели",
+  bt_needWeeks: "Нужно 2+ недели",
   bt_nHungry: (n, p, k) => `${n} разряжается на ${p}% быстрее остальных (${k.toLowerCase()})`, bt_nEmpty: (n, c) => `${n} разрядился полностью ${c} раз`,
-  bt_nWear: (n, p) => `${n} разряжается на ${p}% быстрее, чем в первую неделю (батарея может изнашиваться)`, bt_prevTip: p => `Прошлый период: ${p}%/ч`, bt_noPrev: "нет данных раньше",
+  bt_prevTip: p => `Прошлый период: ${p}%/ч`, bt_noPrev: "нет данных раньше",
   bt_cmpHint: "Полоса = средний разряд за период (длиннее — садится быстрее) · черта = столько же дней до этого · стрелка вверх = садится быстрее" });
 Object.assign(UPD_I18N.vi, { nav_battery: "Pin", bt_day: "Theo ngày", bt_sum: "Tổng kết", bt_cmp: "So sánh", bt_prevDay: "Ngày trước", bt_nextDay: "Ngày sau", bt_lastN: n => `${n} ngày`,
   bt_rec: "Ghi lại", bt_recHint: "Ghi pin của thiết bị đang kết nối (SteamVR, và Intiface nếu bật) mỗi phút, dù Chatbox có hiện thiết bị hay không",
@@ -6944,10 +6945,9 @@ Object.assign(UPD_I18N.vi, { nav_battery: "Pin", bt_day: "Theo ngày", bt_sum: "
   bt_device: "Thiết bị", bt_use: "Thời gian dùng", bt_drain: "Đã dùng", bt_rate: "Hao pin", bt_full: "Mỗi lần sạc đầy", bt_charges: "Sạc", bt_low: "Thấp nhất", bt_empty: "Hết pin",
   bt_daysUsed: "Số ngày dùng", bt_perDay: "Sạc/ngày", bt_wear: "Độ chai (theo tuần)",
   bt_bandHint: "Dải mờ dưới đường = đang sạc · đường bị đứt = không kết nối hoặc app không chạy · bấm tên thiết bị để ẩn/hiện",
-  bt_rateHint: "Hao pin = % giảm mỗi giờ khi dùng (không tính lúc sạc) · Mỗi lần sạc đầy = 100% dùng được khoảng bao lâu · cần dùng ít nhất 15 phút",
-  bt_wearHint: "Tốc độ hao pin theo tuần: nếu đường cứ tăng, pin giữ điện kém đi (đang chai)", bt_needWeeks: "Cần 2+ tuần",
+  bt_needWeeks: "Cần 2+ tuần",
   bt_nHungry: (n, p, k) => `${n} hao pin nhanh hơn các ${k.toLowerCase()} khác ${p}%`, bt_nEmpty: (n, c) => `${n} hết pin giữa chừng ${c} lần`,
-  bt_nWear: (n, p) => `${n} hao pin nhanh hơn tuần đầu ${p}% (pin có thể đang chai)`, bt_prevTip: p => `Khoảng trước: ${p}%/giờ`, bt_noPrev: "không có dữ liệu trước",
+  bt_prevTip: p => `Khoảng trước: ${p}%/giờ`, bt_noPrev: "không có dữ liệu trước",
   bt_cmpHint: "Thanh = hao pin trung bình khoảng này (dài hơn = hết nhanh hơn) · vạch = cùng số ngày trước đó · mũi tên lên = hao nhanh hơn" });
 Object.assign(UPD_I18N.zh, { nav_battery: "电池", bt_day: "按天", bt_sum: "汇总", bt_cmp: "对比", bt_prevDay: "前一天", bt_nextDay: "后一天", bt_lastN: n => `${n} 天`,
   bt_rec: "记录", bt_recHint: "每分钟记录已连接设备（SteamVR，开启时还有 Intiface）的电量，与聊天框是否显示设备无关",
@@ -6958,11 +6958,56 @@ Object.assign(UPD_I18N.zh, { nav_battery: "电池", bt_day: "按天", bt_sum: "�
   bt_device: "设备", bt_use: "使用时长", bt_drain: "用掉", bt_rate: "耗电", bt_full: "每次充满", bt_charges: "充电", bt_low: "最低", bt_empty: "没电",
   bt_daysUsed: "使用天数", bt_perDay: "充电/天", bt_wear: "损耗（每周）",
   bt_bandHint: "线下的浅色带 = 充电中 · 线断开 = 未连接或应用未运行 · 点击设备名可隐藏/显示",
-  bt_rateHint: "耗电 = 使用时每小时下降的百分比（不含充电） · 每次充满 = 100% 大约能用多久 · 至少使用 15 分钟才会计算",
-  bt_wearHint: "每周耗电速度：线一直上升说明电池容量在下降（老化）", bt_needWeeks: "需要 2 周以上",
+  bt_needWeeks: "需要 2 周以上",
   bt_nHungry: (n, p, k) => `${n} 比其他${k}耗电快 ${p}%`, bt_nEmpty: (n, c) => `${n} 中途没电 ${c} 次`,
-  bt_nWear: (n, p) => `${n} 比第一周耗电快 ${p}%（电池可能在老化）`, bt_prevTip: p => `上一时段：${p}%/小时`, bt_noPrev: "无更早数据",
+  bt_prevTip: p => `上一时段：${p}%/小时`, bt_noPrev: "无更早数据",
   bt_cmpHint: "条 = 本时段平均耗电（越长越快没电） · 竖线 = 之前相同天数 · 向上箭头 = 耗电变快" });
+// Per full charge from real runs, time near empty, wear as hours per charge
+tx({ bt_rateHint: ["กินแบต = % ที่ลดลงต่อชั่วโมงตอนใช้งาน (ไม่นับตอนชาร์จ และช่วงที่ค้างอยู่ใกล้หมด) · ต่อการชาร์จเต็ม = เวลาจริงจากเต็มจนเหลือ 5% ส่วน +ชม. สีจาง คือนานที่สุดที่ใช้ต่อได้หลังจากนั้น ถ้ามี \"~\" คือค่าประมาณจาก %/ชม. · ใกล้หมด = เวลาที่ใช้ต่อตอนแบต 5% ลงไป", "Drain = % used per hour in use (not counting charging or time sitting near empty) · Per full charge = real time from full down to 5%; the faint +h is the longest it kept going after that; \"~\" = estimated from drain · Near empty = time it kept going at 5% or less", "消費 = 使用中 1 時間あたりの減少率（充電中と残量わずかの時間は除く） · 満充電あたり = 満充電から 5% までの実測、薄い +時間 はその後使えた最長時間、「~」は消費からの推定 · 残りわずか = 5% 以下で使い続けた時間"],
+  bt_wearHint: ["เวลาจากเต็มจนเหลือ 5% แต่ละสัปดาห์ ถ้าค่อย ๆ ลดลง แปลว่าแบตเก็บไฟได้น้อยลง (เริ่มเสื่อม)", "Time from full down to 5%, week by week: a line that keeps falling means the battery holds less (it's wearing out)", "週ごとの満充電から 5% までの時間：下がり続けるならバッテリーが劣化しています"],
+  bt_nWear: [(n, p) => `${n} ใช้ได้สั้นลง ${p}% เทียบกับสัปดาห์แรก (แบตอาจเริ่มเสื่อม)`, (n, p) => `${n} lasts ${p}% less per charge than in the first week (the battery may be wearing out)`, (n, p) => `${n} は最初の週より 1 回の充電で ${p}% 短くなりました（劣化の可能性）`],
+  bt_fullMeasured: [n => `วัดจริง: จากเต็มจนเหลือ 5% (ค่ากลางของ ${n} รอบ)`, n => `Measured: full down to 5% (the middle of ${n} runs)`, n => `実測：満充電から 5% まで（${n} 回の中央値）`],
+  bt_fullEst: ["ค่าประมาณจาก %/ชม. จนเหลือ 5% (ยังไม่เคยใช้จนแบตใกล้หมด) หลังจากนั้นมักใช้ต่อได้อีกพักหนึ่ง", "Estimated from drain, down to 5% (no run that low yet). It usually keeps going a while after that", "消費からの推定、5% まで（そこまで使った記録なし）。その後もしばらく使えることが多いです"],
+  bt_wearMeasured: ["จากการใช้จนแบตหมดจริงในแต่ละสัปดาห์", "From real full-to-empty runs each week", "週ごとの満充電から切れるまでの実測"],
+  bt_fullTail: [h => `หลังจากนั้นเคยใช้ต่อได้อีกนานสุด ${h}`, h => `After that it has kept going up to ${h} more`, h => `その後も最長 ${h} 使えました`],
+  bt_lowT: ["ใกล้หมด", "Near empty", "残りわずか"],
+  bt_lowTHint: ["เวลาที่ยังใช้ต่อได้ตอนแบตอยู่ที่ 5% ลงไป", "Time it kept going at 5% or less", "5% 以下で使い続けた時間"] });
+Object.assign(UPD_I18N.ko, { bt_rateHint: "소모 = 사용 중 시간당 줄어든 % (충전 중과 거의 방전된 상태로 있던 시간 제외) · 완충당 = 완충부터 5%까지 실측, 옅은 +시간은 그 뒤로 가장 오래 쓴 시간, \"~\"는 소모로 추정 · 거의 방전 = 5% 이하에서 계속 쓴 시간",
+  bt_wearHint: "주별 완충부터 5%까지 걸린 시간: 계속 줄면 배터리가 덜 버팁니다 (노화)",
+  bt_nWear: (n, p) => `${n}: 첫 주보다 완충당 ${p}% 짧아졌습니다 (배터리 노화 가능성)`,
+  bt_fullMeasured: n => `실측: 완충부터 5%까지 (${n}회의 중앙값)`,
+  bt_fullEst: "소모로 추정, 5%까지 (아직 그만큼 쓴 기록 없음). 보통 그 뒤로도 한동안 더 갑니다",
+  bt_wearMeasured: "주별 완충부터 방전까지 실측",
+  bt_fullTail: h => `그 뒤로 최대 ${h} 더 썼습니다`,
+  bt_lowT: "거의 방전",
+  bt_lowTHint: "5% 이하에서 계속 쓴 시간" });
+Object.assign(UPD_I18N.ru, { bt_rateHint: "Разряд = % в час во время работы (без зарядки и времени почти на нуле) · На полный заряд = замер от полного до 5%; бледные +ч — сколько дольше всего работало после этого; «~» = оценка по разряду · Почти на нуле = сколько работало при 5% и меньше",
+  bt_wearHint: "Время от полного до 5% по неделям: если линия падает, батарея держит меньше (изнашивается)",
+  bt_nWear: (n, p) => `${n} держит заряд на ${p}% меньше, чем в первую неделю (батарея может изнашиваться)`,
+  bt_fullMeasured: n => `Замер: от полного до 5% (медиана ${n} разрядов)`,
+  bt_fullEst: "Оценка по разряду до 5% (так низко ещё не разряжалось). Обычно после этого работает ещё какое-то время",
+  bt_wearMeasured: "По реальным разрядам от полного до нуля за неделю",
+  bt_fullTail: h => `После этого работало ещё до ${h}`,
+  bt_lowT: "Почти на нуле",
+  bt_lowTHint: "Сколько ещё работало при 5% и меньше" });
+Object.assign(UPD_I18N.vi, { bt_rateHint: "Hao pin = % giảm mỗi giờ khi dùng (không tính lúc sạc và lúc gần cạn) · Mỗi lần sạc đầy = đo thực tế từ đầy xuống 5%; +giờ mờ là lâu nhất còn dùng được sau đó; \"~\" = ước tính từ hao pin · Gần cạn = thời gian còn dùng ở 5% trở xuống",
+  bt_wearHint: "Thời gian từ đầy xuống 5% theo tuần: nếu đường cứ giảm, pin giữ điện kém đi (đang chai)",
+  bt_nWear: (n, p) => `${n} mỗi lần sạc dùng ngắn hơn tuần đầu ${p}% (pin có thể đang chai)`,
+  bt_fullMeasured: n => `Đo thực tế: từ đầy xuống 5% (trung vị của ${n} lần)`,
+  bt_fullEst: "Ước tính từ hao pin, xuống 5% (chưa có lần dùng tới mức đó). Thường còn dùng thêm được một lúc sau đó",
+  bt_wearMeasured: "Từ các lần dùng từ đầy tới cạn mỗi tuần",
+  bt_fullTail: h => `Sau đó còn dùng được tối đa ${h}`,
+  bt_lowT: "Gần cạn",
+  bt_lowTHint: "Thời gian còn dùng được ở 5% trở xuống" });
+Object.assign(UPD_I18N.zh, { bt_rateHint: "耗电 = 使用时每小时下降的百分比（不含充电和接近没电的时间） · 每次充满 = 从满电到 5% 的实测，浅色 +小时 为之后最长还能用多久，「~」为按耗电估算 · 接近没电 = 电量 5% 以下时还用了多久",
+  bt_wearHint: "每周从满电到 5% 的时间：线一直下降说明电池容量在下降（老化）",
+  bt_nWear: (n, p) => `${n} 每次充满比第一周少用 ${p}%（电池可能在老化）`,
+  bt_fullMeasured: n => `实测：从满电到 5%（${n} 次的中位数）`,
+  bt_fullEst: "按耗电估算到 5%（还没有用到这么低的记录）。之后通常还能用一阵",
+  bt_wearMeasured: "每周从满电到没电的实测",
+  bt_fullTail: h => `之后最长还用了 ${h}`,
+  bt_lowT: "接近没电",
+  bt_lowTHint: "电量 5% 以下时还用了多久" });
 
 // ---------- Trust-rank filter (group Members tab, "Select user" / ban picker) ----------
 // VRChat's member lists carry no trust rank, so it comes from the profile cache (trustTags from /profile, tags from a search).

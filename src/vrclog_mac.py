@@ -883,7 +883,8 @@ class Api:
 
     def battery_day(self, date):
         start, end = self._local_day(date)
-        return {"start": start, "end": end, "devices": battlog.day(self._store.battery(start, end))}
+        hist = self._store.battery(start - battlog.LOOKBACK * 86400, end)  # Full runs behind "Per full charge"
+        return {"start": start, "end": end, "devices": battlog.day([r for r in hist if r[0] >= start], hist)}
 
     def battery_summary(self, date, days):
         """The `days` days ending with `date`, and the same number of days before them (to compare)"""
