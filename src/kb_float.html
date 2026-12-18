@@ -51,6 +51,11 @@ body.chatmode .chat { display: flex; }
 .row button.on, .row button.send { background: var(--accent); color: #fff; }
 .row button.lock { box-shadow: inset 0 -3px 0 rgba(255,255,255,.85); }
 .row button.down { background: var(--accent); color: #fff; transform: scale(.94); }
+/* Word suggestions: a short row above the keys */
+.row.sugs { flex: .62; }
+.row.sugs button { background: var(--fn); font-size: calc(var(--fs, 22px) * .66); white-space: nowrap; text-overflow: ellipsis; padding: 0 6px; }
+.row.sugs button:first-child { color: var(--accent); font-weight: 600; }
+.row.sugs .none { flex: 1; }
 .w15 { flex-grow: 1.5 !important; } .sp { flex-grow: 5 !important; }
 .grip { position: fixed; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; z-index: 5; touch-action: none;
   background: linear-gradient(135deg, transparent 50%, var(--text2) 50%, var(--text2) 58%, transparent 58%, transparent 70%, var(--text2) 70%, var(--text2) 78%, transparent 78%); opacity: .6; }
@@ -97,6 +102,11 @@ let lang = LANGS.includes(CFG.kbLang) ? CFG.kbLang : LANGS[0], shift = 0, rep = 
 let mode = CFG.mode === "win" ? "win" : "chat";
 // Chat-mode text: stored as a list of code points + cursor position
 let buf = [], cur = 0, selAll = false, lastSend = 0, typing = false, keep = 0, idle = 0, msgTimer = 0;
+// Word suggestions (kb_suggest.js). Windows mode can't read the program's text, so it keeps what it typed since the last
+// Enter / arrow / paste (typed), and forgets it after 10 s untouched (you may have clicked somewhere else since: picking a
+// word deletes what was typed of it). It learns nothing there (that could be a password), only from what chat mode sends
+let sugs = [], typed = "", typedAt = 0;
+const SUGGEST = CFG.suggest !== false;
 document.documentElement.classList.toggle("light", !CFG.dark);
 document.documentElement.style.setProperty("--accent", CFG.accent || "#0a84ff");
 document.getElementById("title").innerHTML = icon("keyboard") + `<span>${T.title}</span>`;
@@ -112,7 +122,7 @@ function renderModes() {
 function setMode(m) {
   if (m === mode) return;
   if (mode === "chat") stopTyping();
-  mode = m; selAll = false;
+  mode = m; selAll = false; typed = "";
   api()?.set_mode(m);
   renderModes(); render(); renderBuf();
 }
@@ -124,7 +134,7 @@ function render() {
   const sc = shift === 2 ? "on lock" : shift ? "on" : "";
   const cmds = [["copy", "copy", T.copy], ["paste", "clipboard", T.paste], ["all", "text-select", T.all],
     chat ? ["clear", "eraser", T.clear] : ["taskview", "layout-grid", T.task]];
-  document.getElementById("kb").innerHTML = `
+  document.getElementById("kb").innerHTML = `${SUGGEST ? `<div class="row sugs" id="sugs"></div>` : ""}
     <div class="row cmds">${cmds.map(([k, ic, l]) => fn(k, `${icon(ic)}<b>${l}</b>`, "cmd")).join("")}</div>
     <div class="row">${[...rows[0]].map(key).join("")}${fn("bs", icon("delete"), "w15")}</div>
     <div class="row">${chat ? "" : fn("tab", "<b>Tab</b>", "w15")}${[...rows[1]].map(key).join("")}</div>
@@ -134,7 +144,26 @@ function render() {
       ${fn("space", `<small>${KB_LANGS[lang].name} · ${T.space}</small>`, "sp")}
       ${fn("left", icon("chevron-left"))}${fn("right", icon("chevron-right"))}</div>`;
   fit();
+  renderSug();
 }
+function renderSug() {
+  const el = document.getElementById("sugs");
+  if (!el) return;
+  if (mode !== "chat" && Date.now() - typedAt > 10000) typed = "";
+  const before = mode === "chat" ? (selAll ? "" : buf.slice(0, cur).join("")) : typed;
+  sugs = kbSuggest(before, lang);
+  el.innerHTML = sugs.length ? sugs.map((s, i) => `<button data-sug="${i}">${esc(s.w)}</button>`).join("") : `<span class="none"></span>`;
+}
+function pickSug(i) {
+  const s = sugs[i];
+  if (!s) return;
+  const add = s.w + (s.sp ? " " : ""), n = [...s.del].length;
+  if (mode === "chat") { buf.splice(cur - n, n); cur -= n; insert(add); }
+  else { api()?.replace(n, add); typed = typed.slice(0, typed.length - s.del.length) + add; typedAt = Date.now(); lastKo = ""; renderSug(); }
+}
+function loadWords() { Promise.resolve(api()?.kb_words()).then(d => { if (d) { kbwSet(d); renderSug(); } }); }
+addEventListener("pywebviewready", loadWords);
+if (api()) loadWords();
 // Font size follows key height (scales with the window)
 function fit() {
   const b = document.querySelector(".row:not(.cmds) button");
@@ -149,6 +178,7 @@ function renderBuf() {
   else if (selAll) el.innerHTML = `<span class="sel">${esc(buf.join(""))}</span>`;
   else el.innerHTML = esc(buf.slice(0, cur).join("")) + `<span class="caret"></span>` + esc(buf.slice(cur).join(""));
   el.scrollTop = el.scrollHeight;
+  renderSug();
   const c = document.getElementById("cnt");
   c.textContent = `${n} / ${MAX}`;
   c.classList.toggle("over", n >= MAX);
@@ -178,8 +208,10 @@ function chatKey(ch) {
 // Windows mode: delete the syllable just typed and send the composed one instead
 function winKey(ch) {
   const r = lastKo ? kbCompose(lang, lastKo, ch) : null;
-  if (r == null) { api()?.type(ch); lastKo = ["ko", "vi", "zh"].includes(lang) ? [...ch].pop() : ""; return; }
+  if (r == null) { api()?.type(ch); lastKo = ["ko", "vi", "zh"].includes(lang) ? [...ch].pop() : ""; typed += ch; typedAt = Date.now(); return renderSug(); }
   api()?.retype(r); lastKo = [...r].pop();  // Delete 1 character and retype in a single call (order can't swap)
+  typed = [...typed].slice(0, -1).join("") + r; typedAt = Date.now();
+  renderSug();
 }
 function backspace() {
   if (selAll) { buf = []; cur = 0; selAll = false; }
@@ -205,6 +237,7 @@ async function send() {
   stopTyping();
   const r = await api()?.chat_send(text, CFG.sound !== false);
   if (!r || r.error) return flash(T.fail, "err");
+  if (SUGGEST) { const l = kbLearn(text, lang); api()?.kb_learn(l.w, l.p); }
   buf = []; cur = 0; selAll = false;
   renderBuf(); flash(T.sent, "ok");
 }
@@ -225,6 +258,9 @@ function act(a) {
   if (a === "lang") { lang = kbNext(lang, LANGS); shift = 0; lastKo = ""; api()?.set_lang(lang); return render(); }
   lastKo = "";
   if (mode === "chat") return chatAct(a);
+  // What Windows mode remembers typing: a space or a backspace keeps it, anything that may move the cursor forgets it
+  typed = a === "space" ? typed + " " : a === "bs" ? [...typed].slice(0, -1).join("") : ""; typedAt = Date.now();
+  renderSug();
   if (a === "space") return api()?.type(" ");
   if (a === "tab") return api()?.press("tab");
   if (a === "enter") { api()?.press(shift ? "newline" : "enter"); if (shift === 1) { shift = 0; render(); } return; }
@@ -235,6 +271,7 @@ document.addEventListener("pointerdown", e => {
   if (!b || e.button > 0) return;
   e.preventDefault();
   b.classList.add("down");
+  if (b.dataset.sug !== undefined) return pickSug(+b.dataset.sug);
   if (b.dataset.k !== undefined) {
     if (mode === "chat") chatKey(b.dataset.k); else winKey(b.dataset.k);
     if (shift === 1) { shift = 0; render(); }

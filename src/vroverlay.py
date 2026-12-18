@@ -4,7 +4,9 @@ notifications, the room, the Chatbox, the info panel) that you poke the same way
 The page draws the pictures (it lays out Thai and colour emoji properly, which Pillow can't) and hands them over as PNG;
 this places, fades and shows them, and tells the page where the other controller's tip touches them (vrPoke). It runs
 inside the SteamVR reader's thread (chatinfo._Vr), so the app keeps one SteamVR connection, and like that reader it never
-starts SteamVR itself."""
+starts SteamVR itself.
+Pulling both triggers together three times brings the button and its panel to the middle of your view; the grip picks
+them up and moves them, and they stay where they're put until the gesture sends them back to the wrist."""
 import base64
 import ctypes
 import io
@@ -29,13 +31,19 @@ class VrOverlay:
     GAP = 0.012                     # Between the button ring and the panel above it
     CURSOR = 0.014                  # Width of the dot on the tip
     MOVE_PX = 4                     # A press that moves this many pixels is passed on (dragging a list)
+    # Summoning: both triggers pulled together (within SYNC s of each other) TAPS times within SECS s brings the menu in
+    # front of you, AHEAD metres away, so the control center's middle is where you look. Then the grip grabs it from REACH
+    SUMMON_TAPS, SUMMON_SECS, SUMMON_SYNC, SUMMON_AHEAD = 3, 1.5, 0.3, 0.55
+    REACH = 0.12
+    PANEL_HALF = 0.085              # Half the control center's height (until its picture has come)
 
     def __init__(self, js):
         self._js = js
         self._calls = queue.Queue()     # Calls to the page, made by their own thread: the page answers slowly (it draws),
         threading.Thread(target=self._caller, daemon=True, name="vr-page").start()  # and SteamVR's thread mustn't wait
         self.wanted = False
-        self.cfg = {"wrist": True, "hand": "left", "dist": 20, "x": 0, "y": 0, "palm": False, "gaze": True, "input": "both"}  # input: poke / laser / both
+        self.cfg = {"wrist": True, "hand": "left", "dist": 20, "x": 0, "y": 0, "palm": False, "gaze": True, "input": "both",  # input: poke / laser / both
+                    "summon": True}
         self.panel_info = lambda: {}   # Extra things for the info panel (chatbox text, devices), set by chatinfo
         self.error = ""
         self._lock = threading.Lock()
@@ -58,6 +66,19 @@ class VrOverlay:
         self._shown = {}                # Overlay handle -> the picture's bytes it shows now (to skip uploading the same one)
         self._visible = False           # Whether the wrist overlays are shown in SteamVR now (faded all the way out = hidden)
         self.idle = True                # Nothing on the wrist to move or fade: the reader can tick slowly
+        # Summoned: "wrist" (on the wrist, the usual), "room" (left in the room where it was summoned or put down) or "held"
+        # (in a hand, by the grip). _places are then in the room's space (_anchor None) or that hand's (_anchor = its index)
+        self._mode = "wrist"
+        self._anchor = None             # Device whose space _places are in; None = the room (standing)
+        self._room = None               # "room": (rotation, position) of the button in the room
+        self._held = None               # "held": (hand device index, the button's position in that hand's space)
+        self._placed = None             # "room": the places last sent to SteamVR (they don't move, so they're sent once)
+        self._hands = None              # _Hands once summoning is on and SteamVR is there
+        self._trig_at = {}              # "left" / "right" -> when that trigger went down (while it's held)
+        self._armed = True              # Both triggers were let go since the last pull together
+        self._taps = deque(maxlen=self.SUMMON_TAPS)  # When the last pulls together were
+        self._summon_req = False        # The gesture was made: summon (or send back) at the next placing
+        self._grip_was = {}             # Device index -> its grip was down last tick (a grab starts on a fresh squeeze)
 
     def js(self, fn, data):
         self._calls.put((fn, data))
@@ -126,6 +147,7 @@ class VrOverlay:
     def forget(self):
         """SteamVR went away — its overlays went with it"""
         self._h, self._toast_at = {}, None
+        self._hands = None  # Its input goes with it too: set up again on the next connection
         self._hidden()
         self._drop_pictures()
 
@@ -135,6 +157,10 @@ class VrOverlay:
         self._asked = 0.0  # Ask the page for its pictures straight away
         self._last = self._press = self._cursor = self._laser_at = self._interactive = None
         self._visible, self.idle = False, True
+        self._to_wrist()
+
+    def _to_wrist(self):
+        self._mode, self._anchor, self._room, self._held, self._placed = "wrist", None, None, None, None
 
     def _upload(self, openvr, ov, h, pic):
         """Show a picture on an overlay. Through a D3D11 texture when there is one: setOverlayRaw drops the old picture
@@ -201,13 +227,15 @@ class VrOverlay:
         right = c["hand"] == "right"
         roles = (openvr.TrackedControllerRole_RightHand, openvr.TrackedControllerRole_LeftHand)
         dev, other = (system.getTrackedDeviceIndexForControllerRole(r) for r in (roles if right else roles[::-1]))
-        if not c["wrist"] or dev == openvr.k_unTrackedDeviceIndexInvalid:
+        none = openvr.k_unTrackedDeviceIndexInvalid
+        if not c["wrist"] or dev == none and self._mode == "wrist":
             if self._size:
                 for name in ("wrist", "panel", "cursor"):
                     ov.hideOverlay(h[name])
                 self._hidden()
             return
         now = time.monotonic()
+        grips = self._read_hands(openvr, system, {"left": other if right else dev, "right": dev if right else other}, now)
         # The page draws them; the pictures come back through push(). Not while they're hidden: no point drawing and
         # uploading pictures nobody sees (asked again the moment they start to show)
         if now - self._asked >= self.TICK_EVERY and (self._visible or "wrist" not in self._size):
@@ -244,9 +272,13 @@ class VrOverlay:
             self._key, self._interactive = (dev, c["input"]), None
         poses = (openvr.TrackedDevicePose_t * openvr.k_unMaxTrackedDeviceCount)()
         system.getDeviceToAbsoluteTrackingPose(openvr.TrackingUniverseStanding, 0, poses)
-        # With "only when called" on, fade in while you raise your arm to look at your wrist, or while its palm faces you
+        if self._summon_req:
+            self._summon_req = False
+            self._summon(openvr, system, poses, (dev, other))
+        # With "only when called" on, fade in while you raise your arm to look at your wrist, or while its palm faces you.
+        # Summoned, it stays until it's sent back
         showing = self._alpha > 0.5
-        if not c["gaze"]:
+        if self._mode != "wrist" or not c["gaze"]:
             target = 1.0
         elif c.get("palm"):
             target = 1.0 if self._palm_up(openvr, poses, dev, right, showing) else 0.0
@@ -272,8 +304,9 @@ class VrOverlay:
                     ov.setOverlayFlag(h[name], openvr.VROverlayFlags_MakeOverlaysInteractiveIfVisible, False)
                 self._interactive = False
             if self._cursor or self._press:
-                self._poke(openvr, ov, system, poses, dev, openvr.k_unTrackedDeviceIndexInvalid)
+                self._poke(openvr, ov, system, poses, self._anchor, ())
             return
+        self._grab(openvr, system, poses, grips)
         self._place(openvr, ov, poses, dev, c)
         if not self._visible:  # Placed first, so it doesn't show for a frame where it was last time
             for name in self._size:
@@ -281,9 +314,12 @@ class VrOverlay:
             self._visible = True
             self._asked = now - self.TICK_EVERY + 0.35  # Fresh pictures (clock, lists) once it has faded in, not during it
         # The laser only finds them while they're shown (a faded-out button mustn't catch the trigger), and only while the
-        # other controller points their way: while they're interactive SteamVR keeps the controllers from the game (no walking)
-        if c["input"] != "poke" and self._alpha >= 0.5 and self._aiming(openvr, poses, dev, other, self._places, self._size, now < self._aim_until,
-                                                                         near=c["input"] == "laser"):
+        # other controller points their way: while they're interactive SteamVR keeps the controllers from the game (no walking).
+        # Summoned, either hand can point and poke (not the one holding it)
+        hands = [other] if self._mode == "wrist" else [d for d in (other, dev) if not (self._held and d == self._held[0])]
+        hands = [d for d in hands if d != none]
+        if c["input"] != "poke" and self._alpha >= 0.5 and any(
+                self._aiming(openvr, poses, self._anchor, d, self._places, self._size, now < self._aim_until, near=c["input"] == "laser") for d in hands):
             self._aim_until = now + 1.0  # A moment's grace, so a shaky aim or a press in progress isn't cut off
         interactive = c["input"] != "poke" and self._alpha >= 0.5 and now < self._aim_until
         if interactive != self._interactive:
@@ -291,33 +327,164 @@ class VrOverlay:
                 ov.setOverlayFlag(h[name], openvr.VROverlayFlags_MakeOverlaysInteractiveIfVisible, interactive)
             self._interactive = interactive
         self._laser(openvr, ov)
-        none = openvr.k_unTrackedDeviceIndexInvalid
         if c["input"] != "laser":
-            self._poke(openvr, ov, system, poses, dev, other)
+            self._poke(openvr, ov, system, poses, self._anchor, hands)
         elif self._cursor or self._press:  # Switched to laser only: let go and hide the dot
-            self._poke(openvr, ov, system, poses, dev, none)
+            self._poke(openvr, ov, system, poses, self._anchor, ())
 
     def _place(self, openvr, ov, poses, dev, c):
         """The button at the wrist ("dist" cm back from the controller towards the elbow, clear of its ring, moved "x" cm
         right and "y" cm up), turned to face your eyes and upright as you see it, so you don't have to twist your wrist; the
-        panel just above it"""
-        p, R = self._wrist_pos(c), self._places.get("wrist", (_rot(0, 0),))[0]
-        hmd, ctl = poses[openvr.k_unTrackedDeviceIndex_Hmd], poses[dev]
+        panel just above it.
+        Summoned and put down, it stays where it is in the room: sent to SteamVR once, not every tick. Held, it goes with the
+        hand (placed on that controller, so SteamVR moves it smoothly) and keeps turning to face you, upright"""
+        if self._mode == "room":
+            self._anchor = None
+            places = self._layout(*self._room)
+            if places != self._placed:
+                for name, (R2, p2) in places.items():
+                    ov.setOverlayTransformAbsolute(self._h[name], openvr.TrackingUniverseStanding, _matrix(openvr, R2, p2))
+                self._placed = places
+            self._places = places
+            return
+        held = self._mode == "held"
+        anchor, p = self._held if held else (dev, self._wrist_pos(c))
+        R = self._places.get("wrist", (_rot(0, 0),))[0] if self._anchor == anchor else _rot(0, 0)
+        self._anchor, self._placed = anchor, None
+        hmd, ctl = poses[openvr.k_unTrackedDeviceIndex_Hmd], poses[anchor]
         if hmd.bPoseIsValid and ctl.bPoseIsValid:
             C, H = ctl.mDeviceToAbsoluteTracking.m, hmd.mDeviceToAbsoluteTracking.m
             local = lambda v: [sum(C[j][i] * v[j] for j in range(3)) for i in range(3)]  # Room direction -> controller space
             n = _unit([e - p[i] for i, e in enumerate(local([H[j][3] - C[j][3] for j in range(3)]))])  # Towards the eyes
-            x = _cross(local([H[j][1] for j in range(3)]), n)  # Your head's "up", so it stays upright as you see it
+            # Your head's "up" on the wrist, so it stays upright as you see it; held, the room's (it'll be left standing)
+            x = _cross(local((0.0, 1.0, 0.0) if held else [H[j][1] for j in range(3)]), n)
             if sum(v * v for v in x) > 1e-6:
                 x = _unit(x)
                 y = _cross(n, x)
                 R = [[x[i], y[i], n[i]] for i in range(3)]
-        self._places = {"wrist": (R, p)}
+        self._places = self._layout(R, p)
+        for name, (R2, p2) in self._places.items():
+            ov.setOverlayTransformTrackedDeviceRelative(self._h[name], anchor, _matrix(openvr, R2, p2))
+
+    def _layout(self, R, p):
+        """The button at p turned by R, and the open panel just above it"""
+        places = {"wrist": (R, p)}
         if "panel" in self._size:
             up = self._size["wrist"][1] / 2 + self.GAP + self._size["panel"][1] / 2
-            self._places["panel"] = (R, _add(p, _mul(R, (0.0, up, 0.005))))
-        for name, (R2, p2) in self._places.items():
-            ov.setOverlayTransformTrackedDeviceRelative(self._h[name], dev, _matrix(openvr, R2, p2))
+            places["panel"] = (R, _add(p, _mul(R, (0.0, up, 0.005))))
+        return places
+
+    # ---------- Summoning: both triggers three times, then the grip moves it ----------
+    def _read_hands(self, openvr, system, idx, now):
+        """Both controllers' triggers (the summoning gesture) and grips, while summoning is on. Returns device index -> grip
+        down. Read every tick, hidden or not, but only the buttons: nothing is drawn or sent to SteamVR for it"""
+        if not self.cfg.get("summon"):
+            if self._mode != "wrist":
+                self._to_wrist()
+            self._trig_at, self._armed, self._summon_req = {}, True, False
+            self._taps.clear()
+            return {}
+        if self._hands is None:
+            self._hands = _Hands(openvr)
+        state = self._hands.read(openvr, system, idx)
+        if self._gesture({s: t for s, (t, _) in state.items()}, now):
+            self._summon_req = True
+        return {idx[s]: g for s, (_, g) in state.items()}
+
+    def _gesture(self, trig, now):
+        """True on the third pull of both triggers together within SUMMON_SECS. A pull together: both go down within
+        SUMMON_SYNC of each other, and both are let go before the next one (holding one and tapping the other doesn't count)"""
+        for side in ("left", "right"):
+            if trig.get(side):
+                self._trig_at.setdefault(side, now)
+            else:
+                self._trig_at.pop(side, None)
+        if not self._trig_at:
+            self._armed = True
+            return False
+        if len(self._trig_at) < 2 or not self._armed:
+            return False
+        self._armed = False
+        if abs(self._trig_at["left"] - self._trig_at["right"]) > self.SUMMON_SYNC:
+            self._taps.clear()
+            return False
+        self._taps.append(now)
+        if len(self._taps) == self.SUMMON_TAPS and now - self._taps[0] <= self.SUMMON_SECS:
+            self._taps.clear()
+            return True
+        return False
+
+    def _summon(self, openvr, system, poses, hands):
+        """Bring the menu to the middle of your view, facing you and upright (the control center opens). Done again while
+        it's in front of you, it goes back to the wrist"""
+        hmd = poses[openvr.k_unTrackedDeviceIndex_Hmd]
+        if not hmd.bPoseIsValid:
+            return
+        H = hmd.mDeviceToAbsoluteTracking.m
+        eye, ahead = [H[i][3] for i in range(3)], [-H[i][2] for i in range(3)]
+        if self._mode != "wrist" and self._in_view(poses, eye, ahead):
+            self._to_wrist()
+            self.js("vrSummoned", {"on": False})
+        else:
+            mid = [eye[i] + ahead[i] * self.SUMMON_AHEAD for i in range(3)]
+            R = _facing(mid, eye)
+            lift = self._size["wrist"][1] / 2 + self.GAP + (self._size["panel"][1] / 2 if "panel" in self._size else self.PANEL_HALF)
+            self._mode, self._held, self._placed = "room", None, None
+            self._room = (R, _add(mid, _mul(R, (0.0, -lift, 0.0))))  # The control center's middle where you look
+            self.js("vrSummoned", {"on": True})
+        for d in hands:
+            try:
+                system.triggerHapticPulse(d, 0, 3000)
+            except Exception:
+                pass
+
+    def _in_view(self, poses, eye, ahead):
+        """Whether the summoned menu is roughly in front of you"""
+        A = _pose_m(poses, self._anchor)
+        if A is None:
+            return False
+        for _, p in self._places.values():
+            v = [sum(A[i][j] * p[j] for j in range(3)) + A[i][3] - eye[i] for i in range(3)]
+            dist = math.sqrt(sum(x * x for x in v)) or 1.0
+            if dist < 2.0 and sum(ahead[i] * v[i] for i in range(3)) / dist > math.cos(math.radians(30)):
+                return True
+        return False
+
+    def _grab(self, openvr, system, poses, grips):
+        """Summoned: squeezing the grip with a controller's tip by the menu picks it up; letting go leaves it there, turned
+        to face you. Only a fresh squeeze grabs (not a grip already held for something in the game, passing by)"""
+        was, self._grip_was = self._grip_was, grips
+        if self._mode == "held":
+            hand, off = self._held
+            pose = _pose_m(poses, hand)
+            if grips.get(hand) and pose is not None:
+                return
+            hmd = _pose_m(poses, openvr.k_unTrackedDeviceIndex_Hmd)
+            if pose is not None and hmd is not None:
+                p = tuple(sum(pose[i][j] * off[j] for j in range(3)) + pose[i][3] for i in range(3))
+                self._room = (_facing(p, [hmd[i][3] for i in range(3)]), p)
+            self._mode, self._held, self._placed = "room", None, None
+            return
+        if self._mode != "room":
+            return
+        places = self._layout(*self._room)
+        for d, down in grips.items():
+            M = _pose_m(poses, d)
+            if not down or was.get(d) or M is None:
+                continue
+            tip = [sum(M[i][j] * self.TIP[j] for j in range(3)) + M[i][3] for i in range(3)]
+            for name, (R, p) in places.items():
+                w, ht = self._size[name][:2]
+                x, y, z = (sum(R[j][i] * (tip[j] - p[j]) for j in range(3)) for i in range(3))
+                if abs(x) <= w / 2 + self.REACH and abs(y) <= ht / 2 + self.REACH and abs(z) <= self.REACH:
+                    p0 = self._room[1]  # The button, in the hand's space from now on
+                    self._held = (d, tuple(sum(M[j][i] * (p0[j] - M[j][3]) for j in range(3)) for i in range(3)))
+                    self._mode = "held"
+                    try:
+                        system.triggerHapticPulse(d, 0, 2000)
+                    except Exception:
+                        pass
+                    return
 
     @staticmethod
     def _wrist_pos(c):
@@ -352,22 +519,28 @@ class VrOverlay:
                     self._laser_at = (name, x, y)
                     self._send("move", name, x, y)
 
-    def _poke(self, openvr, ov, system, poses, dev, other):
-        """Where the other controller's tip is on the button ring or the panel: a dot shows it when it's close, and pushing
-        it through the surface presses there. Pressing, moving while pressed and letting go go to the page (vrPoke)"""
-        hit, C, O = None, None, None
-        if other != openvr.k_unTrackedDeviceIndexInvalid and self._alpha > 0.5 and poses[dev].bPoseIsValid and poses[other].bPoseIsValid:
-            C, O = poses[dev].mDeviceToAbsoluteTracking.m, poses[other].mDeviceToAbsoluteTracking.m
-            tip = [sum(O[i][j] * self.TIP[j] for j in range(3)) + O[i][3] for i in range(3)]
-            q = [sum(C[j][i] * (tip[j] - C[j][3]) for j in range(3)) for i in range(3)]  # In the wrist controller's space
-            for name, (R, p) in self._places.items():
-                w, ht = self._size[name][:2]
-                x, y, z = (sum(R[j][i] * (q[j] - p[j]) for j in range(3)) for i in range(3))
-                if abs(x) <= w / 2 + self.EDGE and abs(y) <= ht / 2 + self.EDGE and -0.04 < z < self.NEAR and (not hit or abs(z) < abs(hit[3])):
-                    hit = (name, x, y, z)
-        last, self._last = self._last, hit
+    def _poke(self, openvr, ov, system, poses, anchor, hands):
+        """Where a poking controller's tip is on the button ring or the panel: a dot shows it when it's close, and pushing
+        it through the surface presses there. Pressing, moving while pressed and letting go go to the page (vrPoke).
+        anchor: the device the overlays are placed on (None: the room); hands: the controllers that can poke (on the wrist
+        only the other one; summoned either), the closest one wins and a press stays with the hand that made it"""
+        hit, O, hand = None, None, None
+        C = _pose_m(poses, anchor)
+        if self._alpha > 0.5 and C is not None:
+            for d in hands:
+                M = _pose_m(poses, d)
+                if M is None or self._press and self._press[3] != d:
+                    continue
+                tip = [sum(M[i][j] * self.TIP[j] for j in range(3)) + M[i][3] for i in range(3)]
+                q = [sum(C[j][i] * (tip[j] - C[j][3]) for j in range(3)) for i in range(3)]  # In the anchor's space
+                for name, (R, p) in self._places.items():
+                    w, ht = self._size[name][:2]
+                    x, y, z = (sum(R[j][i] * (q[j] - p[j]) for j in range(3)) for i in range(3))
+                    if abs(x) <= w / 2 + self.EDGE and abs(y) <= ht / 2 + self.EDGE and -0.04 < z < self.NEAR and (not hit or abs(z) < abs(hit[3])):
+                        hit, O, hand = (name, x, y, z), M, d
+        last, self._last = self._last, (hit and (*hit, hand))
         if self._press:
-            name, px, py = self._press
+            name, px, py, d = self._press
             if not hit or hit[0] != name or hit[3] > self.RELEASE:
                 self._send("up", name, px, py)
                 self._press = None
@@ -375,16 +548,16 @@ class VrOverlay:
                 x, y = self._px(hit)
                 if abs(x - px) >= self.MOVE_PX or abs(y - py) >= self.MOVE_PX:
                     self._send("move", name, x, y)
-                    self._press = (name, x, y)
-        elif hit and hit[3] < self.TOUCH and last and last[0] == hit[0] and last[3] >= self.TOUCH:  # Pushed in from the front
+                    self._press = (name, x, y, d)
+        elif hit and hit[3] < self.TOUCH and last and last[0] == hit[0] and last[3] >= self.TOUCH and last[4] == hand:  # Pushed in from the front
             x, y = self._px(hit)
-            self._press = (hit[0], x, y)
+            self._press = (hit[0], x, y, hand)
             self._send("down", hit[0], x, y)
             try:
-                system.triggerHapticPulse(other, 0, 1500)
+                system.triggerHapticPulse(hand, 0, 1500)
             except Exception:
                 pass
-        self._show_cursor(openvr, ov, other, hit, C, O)
+        self._show_cursor(openvr, ov, hand, hit, C, O)
 
     def _px(self, hit):
         name, x, y, _ = hit
@@ -424,10 +597,9 @@ class VrOverlay:
         SteamVR take the controllers from the game every time — a stutter with other overlay apps open"""
         if other == openvr.k_unTrackedDeviceIndexInvalid:
             return False
-        ctl, o = poses[dev], poses[other]
-        if not (ctl.bPoseIsValid and o.bPoseIsValid):
+        C, O = _pose_m(poses, dev), _pose_m(poses, other)  # dev None: placed in the room (summoned)
+        if C is None or O is None:
             return False
-        C, O = ctl.mDeviceToAbsoluteTracking.m, o.mDeviceToAbsoluteTracking.m
         k = math.sqrt(0.5)  # 45 degrees down
         aims = [[-O[i][2] for i in range(3)], [-(O[i][2] + O[i][1]) * k for i in range(3)]]  # A controller points along its -z
         cone = math.radians(55 if already else 40)
@@ -486,6 +658,118 @@ def _dot(pressed):
         d.ellipse((4, 4, 59, 59), fill=(10, 132, 255, 255) if pressed else (255, 255, 255, 70), outline=(255, 255, 255, 255), width=6)
         _DOTS[pressed] = (img.tobytes(), 64, 64)
     return _DOTS[pressed]
+
+
+_ROOM = ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0))
+
+
+def _pose_m(poses, idx):
+    """A device's pose (3x4, rows) in the room, or the room's own for None; None if it isn't tracked now"""
+    if idx is None:
+        return _ROOM
+    p = poses[idx]
+    return p.mDeviceToAbsoluteTracking.m if p.bPoseIsValid else None
+
+
+def _facing(p, eye):
+    """A rotation (room space) for something at p: facing the eyes, upright in the room"""
+    n = _unit([eye[i] - p[i] for i in range(3)])
+    x = _cross((0.0, 1.0, 0.0), n)
+    x = _unit(x) if sum(v * v for v in x) > 1e-6 else [1.0, 0.0, 0.0]  # Straight above or below you
+    y = _cross(n, x)
+    return [[x[i], y[i], n[i]] for i in range(3)]
+
+
+class _Hands:
+    """Both controllers' trigger and grip. Through SteamVR Input with an action set of our own (VRC Nook shows up in
+    SteamVR's controller bindings, and the game keeps all its input: the set has no priority over it); the old
+    controller state stands in where that gives nothing (an older SteamVR, or a controller without bindings)"""
+    SET, TRIGGER, GRAB = "/actions/nook", "/actions/nook/in/summon", "/actions/nook/in/grab"
+    TYPES = ("knuckles", "oculus_touch", "vive_controller", "vive_cosmos_controller", "holographic_controller", "hpmotioncontroller")
+
+    def __init__(self, openvr):
+        self.vin, self.trig, self.grab = None, None, None
+        try:
+            vin = openvr.VRInput()
+            vin.setActionManifestPath(self._manifest())
+            self.trig, self.grab = vin.getActionHandle(self.TRIGGER), vin.getActionHandle(self.GRAB)
+            self.src = {s: vin.getInputSourceHandle("/user/hand/" + s) for s in ("left", "right")}
+            self.sets = (openvr.VRActiveActionSet_t * 1)()
+            self.sets[0].ulActionSet = vin.getActionSetHandle(self.SET)
+            self.vin = vin
+        except Exception as e:
+            log.info("vr overlay: no SteamVR Input (%r), reading the controllers' state", e)
+
+    def read(self, openvr, system, idx):
+        """"left" / "right" -> (trigger down, grip down)"""
+        if self.vin:
+            try:
+                self.vin.updateActionState(self.sets)
+            except Exception as e:
+                log.info("vr overlay: SteamVR Input failed (%r), reading the controllers' state", e)
+                self.vin = None
+        out = {}
+        for side, dev in idx.items():
+            got = []
+            for action in (self.trig, self.grab):
+                d = None
+                if self.vin:
+                    try:
+                        d = self.vin.getDigitalActionData(action, self.src[side])
+                    except Exception:
+                        pass
+                got.append(bool(d.bState) if d is not None and d.bActive else None)
+            if None in got:  # Not bound (or no SteamVR Input): the old way
+                t, g = self._legacy(openvr, system, dev)
+                got = [t if got[0] is None else got[0], g if got[1] is None else got[1]]
+            out[side] = tuple(got)
+        return out
+
+    @staticmethod
+    def _legacy(openvr, system, dev):
+        if dev == openvr.k_unTrackedDeviceIndexInvalid:
+            return False, False
+        try:
+            ok, st = system.getControllerState(dev)
+        except Exception:
+            return False, False
+        if not ok:
+            return False, False
+        pressed = st.ulButtonPressed
+        return (bool(pressed >> openvr.k_EButton_SteamVR_Trigger & 1) or st.rAxis[1].x > 0.8,
+                bool(pressed >> openvr.k_EButton_Grip & 1))
+
+    @classmethod
+    def _manifest(cls):
+        """Write the action manifest and default bindings (to %APPDATA%\\VRCNook\\steamvr) and return the manifest's path"""
+        import json
+        import os
+        from pathlib import Path
+        folder = Path(os.environ.get("APPDATA") or Path.home()) / "VRCNook" / "steamvr"
+        folder.mkdir(parents=True, exist_ok=True)
+
+        def source(side, part, action):
+            if part == "grip" and side.startswith("knuckles"):  # Index: squeeze, not a button
+                return {"path": f"/user/hand/{side.split(':')[1]}/input/grip", "mode": "grab", "inputs": {"grab": {"output": action}}}
+            mode = "trigger" if part == "trigger" else "button"
+            return {"path": f"/user/hand/{side.split(':')[1]}/input/{part}", "mode": mode, "inputs": {"click": {"output": action}}}
+
+        files = {"actions.json": {
+            "default_bindings": [{"controller_type": t, "binding_url": f"bindings_{t}.json"} for t in cls.TYPES],
+            "actions": [{"name": cls.TRIGGER, "type": "boolean", "requirement": "optional"},
+                        {"name": cls.GRAB, "type": "boolean", "requirement": "optional"}],
+            "action_sets": [{"name": cls.SET, "usage": "leftright"}],
+            "localization": [{"language_tag": "en_US", cls.SET: "VRC Nook",
+                              cls.TRIGGER: "Summon the menu (both triggers, 3 times)", cls.GRAB: "Grab the summoned menu"}]}}
+        for t in cls.TYPES:
+            files[f"bindings_{t}.json"] = {"controller_type": t, "action_manifest_version": 0, "name": "VRC Nook", "description": "",
+                                           "bindings": {cls.SET: {"sources": [source(f"{t}:{s}", part, action) for s in ("left", "right")
+                                                                              for part, action in (("trigger", cls.TRIGGER), ("grip", cls.GRAB))]}}}
+        for name, data in files.items():
+            text, f = json.dumps(data, indent=1), folder / name
+            if not f.exists() or f.read_text(encoding="utf-8") != text:
+                f.write_text(text, encoding="utf-8")
+        return str(folder / "actions.json")
 
 
 def _mul(R, v):

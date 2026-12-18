@@ -2618,7 +2618,18 @@ function kbSettingsHtml() {
     <div class="sec-title">${t("kbs_size")}</div>
     <div class="card set-card"><div class="srow"><span class="tile" style="--c:var(--purple)">${icon("keyboard")}</span><span class="label">${S.kbSize || 64}px</span>
       <input type="range" min="40" max="110" step="4" value="${S.kbSize || 64}" onchange="S.kbSize=+this.value;save();buildSettings();kbRender()"></div></div>
-    <div class="note-line">${icon("info")}${t("kbs_floatNote")}</div>`;
+    <div class="note-line">${icon("info")}${t("kbs_floatNote")}</div>
+    <div class="sec-title">${t("kbs_suggest")}</div>
+    <div class="card set-card">${toggleRow("sparkles", "orange", t("kbs_suggest"), S.kbSuggest !== false, "S.kbSuggest=this.checked;save();kbRender();vrwDraw('panel')")}
+      <div class="srow"><span class="tile" style="--c:var(--red)">${icon("eraser")}</span><span class="label">${t("kbs_forget")}</span>
+        <button class="btn sm" onclick="kbForget()">${t("kbs_forgetBtn")}</button></div></div>
+    <div class="note-line">${icon("info")}${t("kbs_suggestHint")}</div>`;
+}
+async function kbForget() {
+  await api("kb_forget");
+  kbwSet({}); KBSUG.loaded = true;
+  kbSugUpdate(); vrwDraw("panel");
+  toast(t("kbs_forgotten"));
 }
 function kbLangSet(k, on) {
   const list = kbEnabled(S.kbLangs).filter(x => x !== k).concat(on ? [k] : []);
@@ -3186,7 +3197,7 @@ const OI_DEF = { on: false, status: true, statuses: [], statusEvery: 60, media: 
   pcCpuName: false, pcGpuName: false, pcRamType: false, pcIcon: false, pcLblSup: false, pcUnitSup: false,
   pcIcons: { cpu: "🧠", gpu: "🎮", ram: "💾", vram: "🖼️", fps: "⏱️" },
   devToy: false, devToyBatt: true, intiface: "ws://127.0.0.1:12345", intifaceRelay: 12346,
-  vr: false, vrToast: true, vrFriends: "fav", vrInvites: true, vrJoins: true, vrWrist: true, vrHand: "left", vrBtn: 5, vrPanel: 26, vrKb: 32, vrDist: 20, vrX: 0, vrY: 0, vrPalm: false, vrGaze: true, vrInput: "both",
+  vr: false, vrToast: true, vrFriends: "fav", vrInvites: true, vrJoins: true, vrWrist: true, vrHand: "left", vrBtn: 5, vrPanel: 26, vrKb: 32, vrDist: 20, vrX: 0, vrY: 0, vrPalm: false, vrGaze: true, vrInput: "both", vrSummon: true,
   mediaTime: false, mediaDur: false, mediaBar: false, mediaBarStyle: "line", mediaBarLen: 10, clockTz: false, clockTzSup: false, clockDate: false,
   heart: false, heartFmt: "{bpm}", hrSuffixOn: false, hrSuffix: "bpm", hrSuffixSup: false, hrParams: true, hrSource: "ble", bleAddr: "", bleName: "", pulsoid: "", interval: 3 };
 const oiCfg = () => {
@@ -3282,7 +3293,8 @@ function renderOsc() {
       + fRow(t("vr_posY"), fInput("oiVrY", c.vrY ?? 0, 'type="number" min="-20" max="20" step="0.5"'), t("vr_posYHint"))
       + fRow(t("vr_posZ"), fInput("oiVrDist", c.vrDist, 'type="number" min="-10" max="40" step="0.5"'), t("vr_distHint"))
       + fRow(t("vr_input"), fSelect("oiVrInput", { both: t("vr_in_both"), poke: t("vr_in_poke"), laser: t("vr_in_laser") }, c.vrInput), t("vr_inputHint"))
-      + fRow(t("vr_gaze"), fCheck("oiVrGaze", c.vrGaze), t("vr_gazeHint")))}`;
+      + fRow(t("vr_gaze"), fCheck("oiVrGaze", c.vrGaze), t("vr_gazeHint"))
+      + fRow(t("vr_summon"), fCheck("oiVrSummon", c.vrSummon ?? OI_DEF.vrSummon), t("vr_summonHint")))}`;
   let timer = 0;
   el.oninput = el.onchange = () => { clearTimeout(timer); timer = setTimeout(oiSave, 400); oiTabsUi(); oiLayDim(); };
   const vr = el.querySelector('.oi-sec[data-tab="vr"]');  // To its own page
@@ -3415,7 +3427,7 @@ function oiSave() {
     pcSep: $("oiPcSep")?.value ?? OI_DEF.pcSep,  // Untrimmed: the spaces around "|" matter
     pcPerLine: num("oiPcPerLine", OI_DEF.pcPerLine),
     vr: fv("oi_vr"), vrToast: fv("oiVrToast"), vrFriends: fv("oiVrFriends") || "fav", vrInvites: fv("oiVrInvites"), vrJoins: fv("oiVrJoins"),
-    vrWrist: fv("oiVrWrist"), vrHand: fv("oiVrHand") || "left", vrBtn: num("oiVrBtn", OI_DEF.vrBtn), vrPanel: num("oiVrPanel", OI_DEF.vrPanel), vrKb: num("oiVrKb", OI_DEF.vrKb), vrPalm: fv("oiVrShow") === "palm", vrDist: dec("oiVrDist", OI_DEF.vrDist), vrX: dec("oiVrX", 0), vrY: dec("oiVrY", 0), vrGaze: fv("oiVrGaze"), vrInput: fv("oiVrInput") || "both",
+    vrWrist: fv("oiVrWrist"), vrHand: fv("oiVrHand") || "left", vrBtn: num("oiVrBtn", OI_DEF.vrBtn), vrPanel: num("oiVrPanel", OI_DEF.vrPanel), vrKb: num("oiVrKb", OI_DEF.vrKb), vrPalm: fv("oiVrShow") === "palm", vrDist: dec("oiVrDist", OI_DEF.vrDist), vrX: dec("oiVrX", 0), vrY: dec("oiVrY", 0), vrGaze: fv("oiVrGaze"), vrInput: fv("oiVrInput") || "both", vrSummon: fv("oiVrSummon"),
     pcLabels: Object.fromEntries(PC_ITEMS.map(k => [k, (fv("oiPcLbl_" + k) ?? OI_DEF.pcLabels[k]).slice(0, 12)])),
     pcIcons: Object.fromEntries(PC_ITEMS.map(k => [k, (fv("oiPcIco_" + k) || OI_DEF.pcIcons[k]).slice(0, 8)])),
     ...Object.fromEntries(Object.values(PC_NAMES).map(n => [n, fv("oi" + oiCap(n))])),
@@ -3692,11 +3704,11 @@ let KB_LIVE = false;
 function kbPop() {
   KB_LIVE = true; S.kbFloat = true; save(); kbRender();
   api("kb_float", true, { lang: S.lang, kbLang: kbCur(), langs: kbEnabled(S.kbLangs), dark: dark(), rect: S.kbFloatRect,
-    mode: S.kbFloatMode === "win" ? "win" : "chat", sound: S.chatSound !== false, typing: S.chatTyping !== false,
+    mode: S.kbFloatMode === "win" ? "win" : "chat", sound: S.chatSound !== false, typing: S.chatTyping !== false, suggest: S.kbSuggest !== false,
     accent: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() });
 }
 // Closing the floating keyboard = dock it back in the chat page (position/size remembered for next time)
-window.onKbFloat = ({ rect } = {}) => { KB_LIVE = false; S.kbFloat = false; S.kbOpen = true; if (rect) S.kbFloatRect = rect; save(); kbRender(); };
+window.onKbFloat = ({ rect } = {}) => { KBSUG.loaded = false; KB_LIVE = false; S.kbFloat = false; S.kbOpen = true; if (rect) S.kbFloatRect = rect; save(); kbRender(); };
 window.onKbMode = m => { S.kbFloatMode = m; save(); };
 // Messages sent from the floating keyboard (in-game chat mode) also go into the chat page history
 window.onChatSent = m => { if (CHAT.items) { CHAT.items.push(m); if (view === "chat") renderChat(true); } };
@@ -3731,6 +3743,7 @@ function kbRender() {
       <span class="kb-grow"></span>
       <button class="icon-btn" title="${escA(t("kb_pop"))}" onclick="kbPop()">${icon("picture-in-picture-2")}</button>
       <button class="icon-btn" title="${escA(t("close"))}" onclick="kbToggle()">${icon("x")}</button></div>
+    ${S.kbSuggest !== false ? `<div class="kb-row kb-sug" id="kbSug"></div>` : ""}
     <div class="kb-row">${[...rows[0]].map(key).join("")}${fn("bs", icon("delete"), "w15")}</div>
     <div class="kb-row">${[...rows[1]].map(key).join("")}</div>
     <div class="kb-row">${[...rows[2]].map(key).join("")}${fn("enter", icon("corner-down-left"), "w15 send")}</div>
@@ -3738,6 +3751,7 @@ function kbRender() {
     <div class="kb-row">${fn("lang", `${icon("languages")}<b>${next === lang ? KB_LANGS[lang].key : KB_LANGS[next].key}</b>`, "w2")}
       ${fn("space", `<small>${KB_LANGS[lang].name} · ${t("kb_space")}</small>`, "sp")}
       ${fn("clear", icon("eraser"), "w15")}${fn("send", `${icon("send")}<b>${t("ch_send")}</b>`, "w2 send")}</div></div>`;
+  kbSugUpdate();
 }
 // Keys as large as configured, but shrunk to fit the window (leaving room for at least ~1 chat message)
 function kbFit() {
@@ -3745,7 +3759,7 @@ function kbFit() {
   if (!vc?.clientHeight) return want;
   const used = (vc.querySelector(".chat-top")?.offsetHeight || 46) + (vc.querySelector(".chat-box")?.offsetHeight || 48);
   const room = vc.clientHeight - used - 80 /* History */ - 28 /* Keyboard header */ - 4 * 6 - 34 /* Edge */;
-  return Math.max(34, Math.min(want, Math.floor(room / 5)));
+  return Math.max(34, Math.min(want, Math.floor(room / (S.kbSuggest !== false ? 5.6 : 5))));  // The suggestions row is 0.6 of a key
 }
 window.addEventListener("resize", () => {
   const kb = document.querySelector("#chatKb .kb");
@@ -3803,6 +3817,51 @@ document.addEventListener("pointerdown", e => {
   kbAct(b.dataset.act);
   if (b.dataset.act === "bs") KBS.rep = setTimeout(function again() { kbBackspace(); KBS.rep = setTimeout(again, 60); }, 450);
 });
+// ---------- Word suggestions (kb_suggest.js): a row above the keys for the word before the cursor, tap to put it in ----------
+// Learned from what you send (in-app, VR and floating keyboards; kept in kb_words.json on this computer)
+const KBSUG = { list: [], loaded: false };
+function kbWordsLoad(force) {
+  if (KBSUG.loaded && !force) return;
+  const p = api("kb_words");
+  if (!p) return;  // The app isn't ready yet: next time
+  KBSUG.loaded = true;
+  p.then(d => { if (!d) return; kbwSet(d); kbSugUpdate(); if (VRW.page === "kb") vrwDraw("panel"); });
+}
+function kbSugUpdate() {
+  const el = $("kbSug"), ta = $("chatIn");
+  if (!el || !ta) return;
+  kbWordsLoad();
+  const a = ta.selectionStart ?? ta.value.length, b = ta.selectionEnd ?? a;
+  KBSUG.list = a === b ? kbSuggest(ta.value.slice(0, a), kbCur()) : [];
+  el.innerHTML = KBSUG.list.map((s, i) => `<button class="fn" data-sug="${i}">${esc(s.w)}</button>`).join("") || `<span class="kb-sug-none"></span>`;
+}
+function kbSugPick(i) {
+  const s = KBSUG.list[i], ta = $("chatIn");
+  if (!s || !ta) return;
+  const a = ta.selectionStart ?? ta.value.length;
+  ta.setRangeText(s.w + (s.sp ? " " : ""), a - s.del.length, a, "end");
+  chatInput();
+}
+function kbLearnSent(text, lang = kbCur()) {
+  if (S.kbSuggest === false || !text) return;
+  const l = kbLearn(text, lang);
+  if (l.w.length) api("kb_learn", l.w, l.p);
+}
+const _chatInputSug = chatInput;
+chatInput = function (init) { _chatInputSug(init); kbSugUpdate(); };
+const _chatSendSug = chatSend;
+chatSend = async function (text) {  // Learn from what was sent (once it's gone)
+  const sent = (text === undefined ? $("chatIn")?.value : text) || "", n = (CHAT.items || []).length;
+  await _chatSendSug(text);
+  if ((CHAT.items || []).length > n) kbLearnSent(sent.trim());
+};
+document.addEventListener("selectionchange", () => { if (document.activeElement?.id === "chatIn") kbSugUpdate(); });
+document.addEventListener("pointerdown", e => {
+  const b = e.target.closest(".kb button[data-sug]");
+  if (!b || e.button > 0) return;
+  e.preventDefault();
+  kbSugPick(+b.dataset.sug);
+});
 const kbUp = () => { clearTimeout(KBS.rep); document.querySelectorAll(".kb button.down").forEach(b => b.classList.remove("down")); };
 document.addEventListener("pointerup", kbUp);
 document.addEventListener("pointercancel", kbUp);
@@ -3840,6 +3899,9 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 .kb-row button.on, .kb-row button.send { background: var(--accent); color: #fff; }
 .kb-row button.lock { box-shadow: inset 0 -4px 0 rgba(255,255,255,.85); }
 .kb-row button.down { background: var(--accent); color: #fff; transform: scale(.94); }
+.kb-sug button, .kb-sug-none { height: calc(var(--kb-h) * .6); }
+.kb-sug button { font-size: calc(var(--kb-h) * .3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; }
+.kb-sug button:first-child { color: var(--accent); font-weight: 600; }
 .kb-row .w15 { flex-grow: 1.5; } .kb-row .w2 { flex-grow: 2; } .kb-row .sp { flex-grow: 6; }
 </style>`);
 
@@ -5734,6 +5796,12 @@ window.vrPoke = ({ o, t: kind, x, y, d }) => {
   if (VRW.page === "kb") return vrkPoke(kind, x, y);
   vrdPoke(kind, x, y);
 };
+// Both triggers pulled three times: the wrist menu came to the middle of your view (on) or went back to the wrist. Coming,
+// the control center opens, as that's what it was called for (a page that's open stays open)
+window.vrSummoned = ({ on }) => {
+  VRW.at = Date.now();
+  if (on && !VRW.open) { VRW.open = true; vrwPage(null); }
+};
 function vrwPage(k) {
   if (VRW.page === "kb" && k !== "kb") vrkStop();
   VRW.page = k;
@@ -5783,7 +5851,7 @@ function vrwPanel(c) {
   api("vr_frame", "panel", cv.toDataURL("image/png"), k ? w * k : (c.vrKb || OI_DEF.vrKb) / 100);
 }
 // Change an overlay or Chatbox setting from VR: saved like the OSC page does, and shown there if it's open
-const VR_SET_IDS = { on: "oiOn", vrToast: "oiVrToast", vrGaze: "oiVrGaze", vrInput: "oiVrInput", vrHand: "oiVrHand", vrBtn: "oiVrBtn", vrPanel: "oiVrPanel", vrDist: "oiVrDist", vrX: "oiVrX", vrY: "oiVrY", vrKb: "oiVrKb" };
+const VR_SET_IDS = { on: "oiOn", vrToast: "oiVrToast", vrGaze: "oiVrGaze", vrInput: "oiVrInput", vrHand: "oiVrHand", vrBtn: "oiVrBtn", vrPanel: "oiVrPanel", vrDist: "oiVrDist", vrX: "oiVrX", vrY: "oiVrY", vrKb: "oiVrKb", vrSummon: "oiVrSummon" };
 function vrSet(patch) {
   const c = { ...oiCfg(), ...patch };
   S.chatInfo = c; save(); api("info_set", c);
@@ -6047,12 +6115,32 @@ function vrdDraw(tab) {
 }
 
 // ---------- Keyboard: the pop-out keyboard's layout and in-game chat mode, poked on the wrist ----------
-const VRK = { W: 1400, H: 660, buf: [], cur: 0, sel: false, shift: 0, down: null, rep: 0, spots: [], msg: "", msgOk: null, msgAt: 0, last: 0, typing: false, keep: 0, idle: 0 };
+const VRK = { W: 1400, H: 660, sugH: 78, sugs: [], typed: "", typedAt: 0, buf: [], cur: 0, sel: false, shift: 0, down: null, rep: 0, spots: [], msg: "", msgOk: null, msgAt: 0, last: 0, typing: false, keep: 0, idle: 0 };
 const VRK_MAX = 144, VRK_GAP = 1600;  // Chatbox max characters / send interval (VRChat rate-limits)
+// Suggestions for the word before the cursor (Windows mode: what it typed since the last Enter / arrow, forgotten after 10 s:
+// you may have clicked somewhere else, and picking a word deletes what was typed of it)
+function vrkSugs() {
+  const K = VRK;
+  if (S.kbSuggest === false) return K.sugs = [];
+  kbWordsLoad();
+  if (vrkWin() && Date.now() - K.typedAt > 10000) K.typed = "";
+  return K.sugs = kbSuggest(vrkWin() ? K.typed : K.sel ? "" : K.buf.slice(0, K.cur).join(""), kbCur());
+}
+const vrkTyped = s => { VRK.typed = s; VRK.typedAt = Date.now(); };
+function vrkPick(i) {
+  const K = VRK, s = K.sugs[i];
+  if (!s) return;
+  const add = s.w + (s.sp ? " " : ""), n = [...s.del].length;
+  if (vrkWin()) { api("vr_replace", n, add); K.wprev = null; return vrkTyped(K.typed.slice(0, K.typed.length - s.del.length) + add); }
+  K.buf.splice(K.cur - n, n); K.cur -= n;
+  vrkInsert(add);
+}
 function vrkRows() {
   const lang = kbCur(), rows = kbRows(lang, VRK.shift), next = kbNext(lang, S.kbLangs), sc = VRK.shift ? "on" : "fn", lock = VRK.shift === 2;
   const keys = ri => [...rows[ri]].map((ch, i) => ({ id: `k${ri}_${i}`, ch, f: 1 }));
+  const sugs = vrkSugs();
   return [
+    ...(S.kbSuggest === false ? [] : [{ h: 0.62, sug: true, keys: Array.from({ length: KBW_MAX }, (_, i) => ({ id: "sug:" + i, word: sugs[i]?.w, f: 1, cls: "fn", first: !i })) }]),
     { h: 0.7, keys: [["copy", "copy", t("kb_copy")], ["paste", "clipboard", t("kb_paste")], ["all", "text-select", t("kb_all")], ["clear", "eraser", t("vk_clear")]]
       .map(([id, ic, label]) => ({ id, ic, label, f: 1, cls: "fn", small: true })) },
     { h: 1, keys: [...keys(0), { id: "bs", ic: "delete", f: 1.5, cls: "fn" }] },
@@ -6065,7 +6153,7 @@ function vrkRows() {
 }
 function vrkDraw() {
   // Windows mode types straight into the program, so there's no text box: the keyboard is that much shorter
-  const K = VRK, win = vrkWin(), W = K.W, H = win ? K.H - 102 : K.H, [cv, g] = vrCanvas(W, H), spots = [], acc = vrColor("accent"), dim = vrInk(0.55);
+  const K = VRK, win = vrkWin(), W = K.W, H = (win ? K.H - 102 : K.H) + (S.kbSuggest === false ? 0 : K.sugH), [cv, g] = vrCanvas(W, H), spots = [], acc = vrColor("accent"), dim = vrInk(0.55);
   vrGlass(g, 0, 0, W, H, 40);
   // Title bar and ×
   const ki = vrdIcon("keyboard", dim); if (ki) g.drawImage(ki, 30, 20, 32, 32);
@@ -6132,6 +6220,16 @@ function vrkDraw() {
     let x = 20;
     for (const k of row.keys) {
       const w = k.f * unitW, cx = x + w / 2, cy = y + h / 2;
+      if (row.sug) {  // A suggested word (an empty slot isn't drawn and can't be poked)
+        if (k.word) {
+          g.fillStyle = K.down === k.id ? acc : vrInk(0.07); vrRound(g, x, y, w, h, 14); g.fill();
+          g.fillStyle = K.down === k.id ? "#fff" : k.first ? acc : vrInk(1); g.textAlign = "center";
+          g.font = `${k.first ? 600 : 500} ${fs * 0.8}px ${VR_FONT}`; g.fillText(vrFit(g, k.word, w - 24), cx, cy + fs * 0.28); g.textAlign = "left";
+          spots.push({ id: k.id, x, y, w, h, k });
+        }
+        x += w + gap;
+        continue;
+      }
       g.fillStyle = K.down === k.id || k.cls === "on" ? acc : k.cls === "fn" ? vrInk(0.07) : vrInk(0.13);
       vrRound(g, x, y, w, h, 16); g.fill();
       if (k.lock) { g.fillStyle = vrInk(0.85); g.fillRect(x + 12, y + h - 6, w - 24, 3); }
@@ -6163,7 +6261,7 @@ function vrkPoke(kind, x, y) {
   if (s.id === "close") return vrwPage(null);
   if (s.id.startsWith("mode:")) {  // Shared with the pop-out keyboard
     const m = s.id.slice(5);
-    if (m !== (vrkWin() ? "win" : "chat")) { vrkStop(); S.kbFloatMode = m; VRK.wprev = null; save(); }
+    if (m !== (vrkWin() ? "win" : "chat")) { vrkStop(); S.kbFloatMode = m; VRK.wprev = null; vrkTyped(""); save(); }
     return vrwDraw("panel");
   }
   if (s.id.startsWith("size:")) {
@@ -6172,6 +6270,7 @@ function vrkPoke(kind, x, y) {
     return nv !== v ? vrSet({ vrKb: nv }) : vrwDraw("panel");
   }
   VRK.down = s.id;
+  if (s.id.startsWith("sug:")) { vrkPick(+s.id.slice(4)); return vrwDraw("panel"); }
   if (s.k.ch !== undefined) { vrkKey(s.k.ch); if (VRK.shift === 1) VRK.shift = 0; }
   else vrkAct(s.id === "shift2" ? "shift" : s.id);
   if (s.id === "bs") VRK.rep = setTimeout(function again() { vrkAct("bs"); vrwDraw("panel"); VRK.rep = setTimeout(again, 70); }, 450);
@@ -6193,12 +6292,13 @@ const vrkWin = () => S.kbFloatMode === "win";
 // letter just sent)
 function vrkWinKey(ch) {
   const r = VRK.wprev ? kbCompose(kbCur(), VRK.wprev, ch) : null;
-  if (r != null) { api("vr_press", "bs"); api("vr_type", r); VRK.wprev = [...r].pop(); }
-  else { api("vr_type", ch); VRK.wprev = ch; }
+  if (r != null) { api("vr_press", "bs"); api("vr_type", r); VRK.wprev = [...r].pop(); vrkTyped([...VRK.typed].slice(0, -1).join("") + r); }
+  else { api("vr_type", ch); VRK.wprev = ch; vrkTyped(VRK.typed + ch); }
 }
 function vrkWinAct(a) {
   const K = VRK;
   K.wprev = null;
+  vrkTyped(a === "space" ? K.typed + " " : a === "bs" ? [...K.typed].slice(0, -1).join("") : "");
   if (a === "enter") { api("vr_press", K.shift ? "newline" : "enter"); if (K.shift === 1) K.shift = 0; }
   else if (a === "space") api("vr_type", " ");
   else if (a === "clear") { api("vr_press", "all"); api("vr_press", "bs"); }
@@ -6231,6 +6331,7 @@ async function vrkSend() {
   const r = await api("chat_send", text, S.chatSound !== false);
   if (!r || r.error) return vrkSay(t("vk_fail"), false);
   if (r.id) window.onChatSent?.(r);  // Into the chat page's history too
+  kbLearnSent(text);
   VRK.buf = []; VRK.cur = 0; VRK.sel = false;
   vrkSay(t("vk_sent"), true);
 }
@@ -6326,6 +6427,7 @@ function vrdPage(tab) {
     { key: "s:gaze", ic: "eye", color: c.vrGaze ? "purple" : "gray", name: t("vr_gaze"), sub: t("vr_gazeHint"), buttons: toggle("vrGaze", c.vrGaze) },
     { key: "s:palm", ic: c.vrPalm ? "hand" : "eye", color: c.vrGaze ? "purple" : "gray", name: t("vr_palm"), sub: t(c.vrPalm ? "vr_show_palm" : "vr_show_look"),
       buttons: [["look", false], ["palm", true]].map(([k, v]) => ({ label: t("vr_show_" + k), on: !!c.vrPalm === v ? undefined : false, fn: () => vrSet({ vrPalm: v }) })) },
+    { key: "s:summon", ic: "sparkles", color: c.vrSummon ?? OI_DEF.vrSummon ? "purple" : "gray", name: t("vr_summon"), sub: t("vr_summonHint"), buttons: toggle("vrSummon", c.vrSummon ?? OI_DEF.vrSummon) },
     { key: "s:input", ic: "hand", color: "orange", name: t("vr_input"), sub: t("vr_in_" + input),
       buttons: [{ label: t("vw_change"), fn: () => vrSet({ vrInput: { both: "poke", poke: "laser", laser: "both" }[input] }) }] },
     { key: "s:hand", ic: "hand", color: "teal", name: t("vr_hand"), sub: t(c.vrHand === "right" ? "vr_right" : "vr_left"),
@@ -6463,6 +6565,41 @@ Object.assign(UPD_I18N.vi, { vw_delete: "Xóa", vk_win: "Windows", vk_winPh: "G�
   vr_palm: "Cử chỉ hiện nút", vr_palmHint: "Khi bật \"Chỉ hiện khi nhìn vào\" · Giơ tay: nâng cổ tay lên nhìn · Lòng bàn tay: ngửa lòng bàn tay đó về phía mặt", vr_show_look: "Giơ tay", vr_show_palm: "Lòng bàn tay", vw_palm: "Bàn tay" });
 Object.assign(UPD_I18N.zh, { vw_delete: "删除", vk_win: "Windows", vk_winPh: "直接输入到电脑上当前选中的程序（VRChat、浏览器等）", vr_kbSize: "键盘大小 (cm)", vr_kbSizeHint: "20–60 cm；也可在手腕键盘上调整",
   vr_palm: "显示按钮的手势", vr_palmHint: "开启“仅在看时显示”时 · 抬手：抬起手腕看 · 手掌：把那只手的掌心转向脸", vr_show_look: "抬手", vr_show_palm: "手掌", vw_palm: "手掌" });
+tx({
+  vr_summon: ["เรียกมาตรงหน้าด้วยไกสองข้าง", "Summon with both triggers", "両トリガーで呼び出す"],
+  vr_summonHint: ["ดึงไกทั้งสองข้างพร้อมกันเร็วๆ 3 ครั้ง เมนูจะมาอยู่กลางสายตา · กำกริปตรงเมนูเพื่อจับย้ายไปวางที่อื่น · ทำซ้ำตอนเมนูอยู่ตรงหน้าเพื่อส่งกลับไปที่ข้อมือ",
+    "Pull both triggers together 3 times quickly and the menu comes to the middle of your view · Squeeze the grip at the menu to grab it and put it somewhere else · Do it again while it's in front of you to send it back to your wrist",
+    "両方のトリガーを素早く3回同時に引くと、メニューが視界の真ん中に来ます · メニューのところでグリップを握ると掴んで好きな場所に置けます · 目の前にあるときにもう一度行うと手首に戻ります"],
+});
+Object.assign(UPD_I18N.ko, { vr_summon: "양쪽 트리거로 불러오기",
+  vr_summonHint: "양쪽 트리거를 동시에 빠르게 3번 당기면 메뉴가 시야 한가운데로 옵니다 · 메뉴에서 그립을 쥐면 잡아서 다른 곳에 놓을 수 있습니다 · 눈앞에 있을 때 한 번 더 하면 손목으로 돌아갑니다" });
+Object.assign(UPD_I18N.ru, { vr_summon: "Вызов двумя курками",
+  vr_summonHint: "Быстро нажмите оба курка одновременно 3 раза — меню появится в центре взгляда · Сожмите грип у меню, чтобы взять его и поставить в другое место · Повторите, пока меню перед вами, чтобы вернуть его на запястье" });
+Object.assign(UPD_I18N.vi, { vr_summon: "Gọi bằng hai cò",
+  vr_summonHint: "Bóp cả hai cò cùng lúc 3 lần thật nhanh, menu sẽ đến giữa tầm nhìn · Nắm grip ngay tại menu để cầm và đặt sang chỗ khác · Làm lại khi menu đang ở trước mặt để đưa về cổ tay" });
+Object.assign(UPD_I18N.zh, { vr_summon: "双扳机召唤",
+  vr_summonHint: "快速同时扣下两个扳机 3 次，菜单会来到视野正中 · 在菜单处握住握把即可抓起并放到别处 · 菜单在面前时再做一次，可放回手腕" });
+
+tx({
+  kbs_suggest: ["เดาคำ", "Word suggestions", "入力候補"],
+  kbs_suggestHint: ["แถบคำเหนือแป้นในทุกคีย์บอร์ด (ในแอป คีย์บอร์ดลอย และบนข้อมือใน VR) แตะคำเพื่อใส่ · มีคำที่ใช้บ่อยให้อยู่แล้ว และจะจำคำจากข้อความที่คุณส่งขึ้น Chatbox ไว้ในเครื่องนี้เท่านั้น (โหมดพิมพ์ลง Windows ไม่จำอะไร)",
+    "A row of words above the keys on every keyboard (in the app, floating and on your wrist in VR); tap one to put it in · Common words come built in, and words from messages you send to the Chatbox are remembered on this computer only (Windows typing mode remembers nothing)",
+    "すべてのキーボード（アプリ内、フローティング、VR の手首）のキーの上に候補が並びます。タップで入力 · よく使う言葉が最初から入っていて、Chatbox に送ったメッセージの言葉をこの PC だけに覚えます（Windows 入力モードでは何も覚えません）"],
+  kbs_forget: ["คำที่จำไว้จากข้อความที่ส่ง", "Words remembered from your messages", "送ったメッセージから覚えた言葉"],
+  kbs_forgetBtn: ["ลบทั้งหมด", "Forget all", "すべて消去"], kbs_forgotten: ["ลบคำที่จำไว้แล้ว", "Remembered words cleared", "覚えた言葉を消去しました"],
+});
+Object.assign(UPD_I18N.ko, { kbs_suggest: "단어 추천",
+  kbs_suggestHint: "모든 키보드(앱 안, 떠 있는 키보드, VR 손목) 키 위에 단어 줄이 나옵니다. 눌러서 입력 · 자주 쓰는 단어가 기본으로 들어 있고, Chatbox로 보낸 메시지의 단어를 이 PC에만 기억합니다 (Windows 입력 모드는 아무것도 기억하지 않음)",
+  kbs_forget: "보낸 메시지에서 기억한 단어", kbs_forgetBtn: "모두 지우기", kbs_forgotten: "기억한 단어를 지웠습니다" });
+Object.assign(UPD_I18N.ru, { kbs_suggest: "Подсказки слов",
+  kbs_suggestHint: "Ряд слов над клавишами на всех клавиатурах (в приложении, плавающей и на запястье в VR); нажмите слово, чтобы вставить · Частые слова уже встроены, а слова из сообщений, отправленных в чатбокс, запоминаются только на этом компьютере (режим ввода в Windows ничего не запоминает)",
+  kbs_forget: "Слова, запомненные из ваших сообщений", kbs_forgetBtn: "Забыть все", kbs_forgotten: "Запомненные слова удалены" });
+Object.assign(UPD_I18N.vi, { kbs_suggest: "Gợi ý từ",
+  kbs_suggestHint: "Một hàng từ phía trên phím trên mọi bàn phím (trong ứng dụng, bàn phím nổi và ở cổ tay trong VR); chạm để chèn · Có sẵn các từ thông dụng, và các từ trong tin nhắn bạn gửi lên Chatbox được ghi nhớ chỉ trên máy này (chế độ gõ vào Windows không ghi nhớ gì)",
+  kbs_forget: "Từ đã ghi nhớ từ tin nhắn của bạn", kbs_forgetBtn: "Xóa hết", kbs_forgotten: "Đã xóa các từ đã ghi nhớ" });
+Object.assign(UPD_I18N.zh, { kbs_suggest: "联想词",
+  kbs_suggestHint: "所有键盘（应用内、悬浮键盘、VR 手腕）按键上方会出现一排词，点一下即可输入 · 内置常用词，并只在这台电脑上记住你发送到 Chatbox 的消息里的词（Windows 输入模式不会记住任何内容）",
+  kbs_forget: "从你发送的消息中记住的词", kbs_forgetBtn: "全部清除", kbs_forgotten: "已清除记住的词" });
 
 // ---------- Feedback: the Discord server, at the bottom of the sidebar ----------
 const FEEDBACK_URL = "https://discord.gg/S7nH9QJKX";

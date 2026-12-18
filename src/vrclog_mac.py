@@ -37,7 +37,7 @@ from vrclog import KINDS, Room, parse_line
 if sys.stdout is None:
     sys.stdout = open(os.devnull, "w", encoding="utf-8")
 
-VERSION = "0.9.9"
+VERSION = "0.9.10"
 log = logging.getLogger("vrclog")
 UPLOAD_FIELDS = ("animationStyle", "maskTag", "frames", "framesOverTime", "loopStyle")
 RANK_MAX = 1000  # Most users one trust-rank request may queue (the page asks for at most 100 at a time)
@@ -66,6 +66,64 @@ TRAY_LABELS = {
     "zh": ("打开 VRC Nook", "退出"),
 }
 LOCATION_RE = re.compile(r"^wrld_[\w-]+(:[\w~().,-]+)?$")
+
+
+class KbWords:
+    """Words you've sent from the keyboards, for their suggestions (kb_suggest.js): how often and when each word was used,
+    and which word came after which one or two others. Kept in kb_words.json on this computer only; the least used go first when it's full"""
+    PATH = DATA_DIR / "kb_words.json"
+    MAX_WORDS, MAX_PAIRS = 3000, 8000
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._data = None
+
+    def get(self):
+        with self._lock:
+            return self._load()
+
+    def _load(self):
+        if self._data is None:
+            try:
+                d = json.loads(self.PATH.read_text(encoding="utf-8"))
+                self._data = {k: {w: v for w, v in d.get(k, {}).items() if isinstance(w, str) and isinstance(v, list) and len(v) == 2}
+                              for k in ("w", "p")}
+            except (OSError, ValueError, AttributeError):
+                self._data = {"w": {}, "p": {}}
+        return self._data
+
+    def learn(self, words, pairs):
+        if not isinstance(words, list) or not isinstance(pairs, list):
+            return False
+        now = int(time.time())
+        ok = lambda w: isinstance(w, str) and 0 < len(w) <= 24
+        keys = [("w", w) for w in words[:60] if ok(w)]
+        keys += [("p", "\t".join(x)) for x in pairs[:120] if isinstance(x, list) and len(x) in (2, 3) and all(map(ok, x))]
+        with self._lock:
+            d = self._load()
+            for kind, k in keys:
+                d[kind][k] = [d[kind].get(k, [0, 0])[0] + 1, now]
+            for kind, cap in (("w", self.MAX_WORDS), ("p", self.MAX_PAIRS)):
+                if len(d[kind]) > cap:
+                    d[kind] = dict(sorted(d[kind].items(), key=lambda e: (e[1][0], e[1][1]), reverse=True)[:cap])
+            self._save(d)
+        return True
+
+    def forget(self):
+        with self._lock:
+            self._data = {"w": {}, "p": {}}
+            self._save(self._data)
+        return True
+
+    def _save(self, d):
+        try:
+            self.PATH.parent.mkdir(parents=True, exist_ok=True)
+            self.PATH.write_text(json.dumps(d, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        except OSError as e:
+            log.info("keyboard words: %r", e)
+
+
+KB_WORDS = KbWords()
 
 
 class Bridge:
@@ -785,6 +843,22 @@ class Api:
     def vr_type(self, text):
         vkbd.type_text(str(text)[:200], vkbd.ANY_OWN)
 
+    def vr_replace(self, n, text):
+        """The VR keyboard's Windows mode picked a suggestion: delete the n characters typed of the word, then type it"""
+        for _ in range(min(max(int(n), 0), 40)):
+            vkbd.press("bs", vkbd.ANY_OWN)
+        vkbd.type_text(str(text)[:60], vkbd.ANY_OWN)
+
+    # ---------- Keyboard suggestions: the words you've sent (KbWords) ----------
+    def kb_words(self):
+        return KB_WORDS.get()
+
+    def kb_learn(self, words, pairs):
+        return KB_WORDS.learn(words, pairs)
+
+    def kb_forget(self):
+        return KB_WORDS.forget()
+
     def vr_press(self, name):
         if name in KbApi._KEYS:
             vkbd.press(name, vkbd.ANY_OWN)
@@ -861,8 +935,8 @@ class Api:
         cfg = cfg if isinstance(cfg, dict) else {}
         icons = (HERE / "vrclog_icons.json").read_text(encoding="utf-8")
         page = (HERE / "kb_float.html").read_text(encoding="utf-8")
-        safe = {k: cfg.get(k) for k in ("lang", "kbLang", "langs", "accent", "dark", "mode", "sound", "typing")}
-        layouts = (HERE / "kb_layouts.js").read_text(encoding="utf-8")
+        safe = {k: cfg.get(k) for k in ("lang", "kbLang", "langs", "accent", "dark", "mode", "sound", "typing", "suggest")}
+        layouts = (HERE / "kb_layouts.js").read_text(encoding="utf-8") + "\n" + (HERE / "kb_suggest.js").read_text(encoding="utf-8")
         page = page.replace("/*CFG*/{}", json.dumps(safe, ensure_ascii=False).replace("</", "<\\/")).replace("/*ICONS*/{}", icons)
         page = page.replace("/*LAYOUTS*/", layouts)
         rect = cfg.get("rect")
@@ -951,6 +1025,19 @@ class KbApi:
     def retype(self, text):
         vkbd.press("bs", self._o._kb_hwnd)
         vkbd.type_text(str(text)[:8], self._o._kb_hwnd)
+
+    def replace(self, n, text):
+        """A suggestion was picked in Windows mode: delete the n characters typed of the word, then type it (one call, so
+        the order can't swap)"""
+        for _ in range(min(max(int(n), 0), 40)):
+            vkbd.press("bs", self._o._kb_hwnd)
+        vkbd.type_text(str(text)[:60], self._o._kb_hwnd)
+
+    def kb_words(self):
+        return KB_WORDS.get()
+
+    def kb_learn(self, words, pairs):
+        return KB_WORDS.learn(words, pairs)
 
     def press(self, name):
         if name in self._KEYS:
@@ -1181,6 +1268,7 @@ def main():
     html = html.replace("/*ICONS*/{}", icons)
     more = (HERE / "vrclog_more.js").read_text(encoding="utf-8")  # Extra pages/features using the VRChat API (v4)
     layouts = (HERE / "kb_layouts.js").read_text(encoding="utf-8")  # Keyboard layouts for every language (shared with the floating keyboard)
+    layouts += "\n" + (HERE / "kb_suggest.js").read_text(encoding="utf-8")  # ...and word suggestions
     extra = (HERE / "i18n_extra.js").read_text(encoding="utf-8")  # Extra app languages (Korean / Russian / Vietnamese / Chinese)
     html = html.replace("</body>", f"<script>{layouts}</script><script>{more}</script><script>{extra}</script></body>")
     window = webview.create_window("VRC Nook", html=html, js_api=api, width=1280, height=840,

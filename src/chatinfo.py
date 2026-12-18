@@ -52,6 +52,7 @@ DEFAULTS = {
     # SteamVR overlay: notices in front of you (drawn by the page) and a button menu on the wrist (button / panel sizes in cm)
     "vr": False, "vrToast": True, "vrFriends": "fav", "vrInvites": True, "vrJoins": True,
     "vrWrist": True, "vrHand": "left", "vrBtn": 5, "vrPanel": 26, "vrDist": 20, "vrX": 0, "vrY": 0, "vrPalm": False, "vrGaze": True, "vrInput": "both",
+    "vrSummon": True,  # Both triggers 3 times bring the wrist menu in front of you; the grip moves it
     "devToy": False, "devToyBatt": True, "intiface": "ws://127.0.0.1:12345", "intifaceRelay": 12346,
 }
 ITEMS = ("status", "media", "clock", "heart", "devices", "pc")
@@ -344,7 +345,8 @@ class ChatInfo:
             self.vr.fps_wanted = c["pc"] and c["pcFps"] and watching
             if ov:
                 ov.wanted = c["vr"]
-                ov.cfg = {"wrist": c["vrWrist"], "hand": c["vrHand"], "dist": c["vrDist"], "x": c["vrX"], "y": c["vrY"], "palm": c["vrPalm"], "gaze": c["vrGaze"], "input": c["vrInput"]}
+                ov.cfg = {"wrist": c["vrWrist"], "hand": c["vrHand"], "dist": c["vrDist"], "x": c["vrX"], "y": c["vrY"], "palm": c["vrPalm"], "gaze": c["vrGaze"], "input": c["vrInput"],
+                          "summon": c["vrSummon"]}
                 ov.panel_info = lambda: {"chat": self.text if self.cfg["on"] else "", "devices": self.vr.devices + self.toys.devices, "media": self.media,
                                              "bpm": self.bpm if self.cfg["heart"] else None}
             self.vr.wanted = (c["devices"] and watching) or self.vr.fps_wanted or bool(ov and ov.wanted) or c["battLog"]

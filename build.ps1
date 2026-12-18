@@ -8,7 +8,7 @@ python -m PyInstaller --onefile --windowed --name VRCNook --icon assets\app.ico 
   --hidden-import openvr --add-binary "$ovr\libopenvr_api_64.dll;openvr" `
   --collect-submodules websockets `
   --add-data "src\vrclog_ui.html;." --add-data "src\vrclog_icons.json;." --add-data "src\vrclog_more.js;." `
-  --add-data "src\kb_float.html;." --add-data "src\kb_layouts.js;." --add-data "src\i18n_extra.js;." `
+  --add-data "src\kb_float.html;." --add-data "src\kb_layouts.js;." --add-data "src\kb_suggest.js;." --add-data "src\i18n_extra.js;." `
   --clean --noconfirm src\vrclog_mac.py
 python tools\verify_exe.py dist\VRCNook.exe  # Every packed file must unpack, or the exe fails at startup
 if ($LASTEXITCODE -ne 0) { throw "dist\VRCNook.exe is broken - build again" }
